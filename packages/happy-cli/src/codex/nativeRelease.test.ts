@@ -1,9 +1,14 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { mkdtemp, mkdir, realpath, readFile, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, realpath, readFile, writeFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import { configuration } from '@/configuration';
+import * as location from '@/projectPath';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkedRelease, movedTerminal, pinTerminal, recordRelease, recoverIntent, replaceReleasedWorker, requestReleaseMaintenance, serveRelease } from './nativeRelease';
+import { checkedRelease, movedTerminal, pinTerminal, recordRelease, recoverIntent, replaceReleasedWorker, requestReleaseMaintenance, rolloverWorkers, serveRelease } from './nativeRelease';
 import { idleBackendEvidence, NativeReleaseGate } from './nativeReleaseGate';
 
 const shape = { id: 'thread', status: { type: 'idle' } };
@@ -74,6 +79,74 @@ it('wakes the owner once after an explicitly deferred session drains and detache
 
 const paths: string[] = [];
 afterEach(async () => { await Promise.all(paths.splice(0).map(path => rm(path, { force: true, recursive: true }))); });
+
+it.runIf(process.platform === 'darwin')('distinguishes exited owners without probing a frontend or clearing the record', async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'hr-')));
+    paths.push(home);
+    const current = join(home, 'releases', 'a'.repeat(64));
+    const pkg = join(current, 'node_modules/happy');
+    await mkdir(join(pkg, 'dist'), { recursive: true });
+    await writeFile(join(current, 'complete'), 'a'.repeat(64));
+    await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: 'happy', happyReleaseHandoff: 1 }));
+    await writeFile(join(pkg, 'dist/index.mjs'), 'throw new Error("Do not launch a session")');
+    const exited = () => spawnSync('/usr/bin/true', []).pid;
+    const prior = { handoff: 1, release: join(home, 'releases', 'b'.repeat(64)), workerPid: exited(),
+        backendPid: exited(), cwd: home, account: 'operator', threadId: 'thread', sessionId: 'session' };
+    const write = async (name: string, changes = {}) => {
+        const dir = join(home, 'native', name);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await writeFile(join(dir, 'ready.json'), JSON.stringify({ ...prior, ...changes }), { mode: 0o600 });
+        return dir;
+    };
+    const closed = await write('closed');
+    const missing = await write('missing');
+    // Leave real, disconnected sockets in the same shape as an exited worker.
+    const owner = spawnSync(process.execPath, ['-e',
+        'require("node:net").createServer().listen(process.argv[1], () => process.exit(0))', join(closed, 'm.sock')],
+        { timeout: 5000 });
+    expect(owner.status).toBe(0);
+    await chmod(join(closed, 'm.sock'), 0o600);
+    await write('alive', { workerPid: process.pid });
+    await write('backend', { backendPid: process.pid });
+    await write('broken', { sessionId: '' });
+    await write('bad-id', { backendPid: 0 });
+    await write('unknown-release', { release: join(home, 'releases', 'unknown') });
+    const interrupted = await write('interrupted');
+    const disconnect = createServer(socket => socket.destroy());
+    disconnect.listen(join(interrupted, 'm.sock'));
+    await once(disconnect, 'listening');
+    const uncertain = await write('uncertain');
+    await writeFile(join(uncertain, 'rollover.json'), '{}', { mode: 0o600 });
+    const attached = await write('attached');
+    const client = vi.fn();
+    const listener = createServer(socket => { client(); socket.destroy(); });
+    listener.listen(join(attached, 'f.sock'));
+    await once(listener, 'listening');
+    await chmod(join(attached, 'f.sock'), 0o600);
+    const priorExit = process.exitCode;
+    const originalHome = configuration.happyHomeDir;
+    try {
+        vi.spyOn(location, 'projectPath').mockReturnValue(pkg);
+        vi.stubEnv('HAPPY_RELEASE_ROOT', current);
+        Object.assign(configuration, { happyHomeDir: home });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        await rolloverWorkers();
+        expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ inactive: 2, unverified: 8, migrated: 0 });
+        expect(process.exitCode).toBe(1);
+        expect(client).not.toHaveBeenCalled();
+        expect(await readFile(join(uncertain, 'rollover.json'), 'utf8')).toBe('{}');
+        for (const directory of [closed, missing, attached]) {
+            expect(await readFile(join(directory, 'ready.json'), 'utf8')).toBe(JSON.stringify(prior));
+        }
+    } finally {
+        process.exitCode = priorExit;
+        Object.assign(configuration, { happyHomeDir: originalHome });
+        vi.unstubAllEnvs();
+        vi.restoreAllMocks();
+        listener.close();
+        disconnect.close();
+    }
+}, 20000);
 
 it.each(['upgrade', 'rollback', 'recover-without-old'])('resumes the exact identity and reads through its frontend (%s)', async scenario => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), 'hr-')));

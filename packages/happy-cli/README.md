@@ -101,6 +101,8 @@ pnpm exec vitest run --project unit src/codex/cliArgs.test.ts src/commands/codex
 
 新工作进程通过同一账号续接原聊天，用终端 socket 实际读回线程后才报告 `migrated`。新进程明确在接续前退出会尝试恢复旧版。`restored` 表示旧版已恢复，`unverified` 或 `failed` 表示本次交接仍未确认。私有 `native/s-*/rollover.json` 记录只保留到接续确认，安装器在此期间保护其中的源版本和目标版本。后续维护会重试中断的交接。
 
+在受管 Mac 上，旧记录可能在后台和执行进程都退出后残留。只有维护连接从未接通、原记录和身份核对一致、没有交接在途，且系统也确认没有进程占用这些会话接口时，才计入 `inactive`。记录会保留，不会据此启动聊天或算作已迁移。已接通后丢失回复、无法核实进程或套接字时仍按 `unverified` 处理。
+
 ## Daemon
 
 The daemon is a background service that stays running on your machine. It lets you spawn and manage coding sessions remotely — from your phone or the web app — without needing an open terminal.

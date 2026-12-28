@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createServer, request, type Server } from 'node:http';
 import { closeSync, openSync, linkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, unlink } from 'node:fs/promises';
@@ -207,7 +208,7 @@ export async function pinTerminal(directory: string, expected: Ready): Promise<{
     }
 }
 
-function askOwner(directory: string, expected: Ready, target: string): Promise<Outcome> {
+function askOwner(directory: string, expected: Ready, target: string): Promise<Outcome | 'disconnected'> {
     return new Promise(resolve => {
         const req = request({ socketPath: join(directory, 'm.sock'), path: '/rollover', method: 'POST' }, res => {
             let reply = '';
@@ -216,16 +217,68 @@ function askOwner(directory: string, expected: Ready, target: string): Promise<O
             res.on('error', () => resolve('unverified'));
         });
         req.setTimeout(235_000, () => req.destroy());
-        req.on('error', () => resolve('unverified'));
+        req.on('error', (error: NodeJS.ErrnoException) => {
+            // An error after connecting might be the loss of a real transfer receipt.
+            resolve(error.syscall === 'connect' && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED')
+                ? 'disconnected' : 'unverified');
+        });
         req.end(JSON.stringify({ expected, target }));
     });
+}
+
+async function optionalStat(path: string) {
+    try { return await lstat(path); }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return undefined;
+    }
+}
+
+// A stale ready file is not a request to restart a chat. Only report an exit
+// for a private, unchanged record with both hosts gone and no active endpoint.
+async function exitedOwner(directory: string, expected: Ready): Promise<boolean> {
+    if (!releaseName.test(basename(expected.release)) || !isAbsolute(expected.cwd)
+        || expected.release !== join(dirname(expected.release), basename(expected.release))
+        || ![expected.account, expected.threadId, expected.sessionId].every(s => typeof s === 'string' && s.trim())
+        || expected.workerPid === expected.backendPid || live(expected.workerPid) || live(expected.backendPid)
+        || await realpath(directory) !== directory || await optionalStat(join(directory, 'rollover.json'))) return false;
+    const record = await lstat(join(directory, 'ready.json'));
+    if (!record.isFile() || record.uid !== process.getuid?.() || (record.mode & 0o077)) return false;
+    for (const name of ['m.sock', 'f.sock', 'b.sock']) {
+        const st = await optionalStat(join(directory, name));
+        if (st && (!st.isSocket() || st.uid !== record.uid)) return false;
+    }
+    const now = await readWorker(directory);
+    return now.handoff === 1 && matchingReady(now, expected) && !(await optionalStat(join(directory, 'rollover.json')));
+}
+
+async function inactiveCount(candidates: {directory: string; expected: Ready}[]) {
+    if (!candidates.length || process.platform !== 'darwin' || !process.getuid) return 0;
+    // One bounded, passive read on the managed Mac. Connecting to f.sock to
+    // check it would itself affect the worker's terminal/idle state.
+    let names: string[];
+    try {
+        const { stdout, stderr } = await promisify(execFile)('/usr/sbin/lsof',
+            ['-nP', '-a', '-u', String(process.getuid()), '-U', '-F0n'], { timeout: 5000 });
+        if (stderr || !stdout.includes('\0n/')) return 0;
+        names = stdout.split('\0').filter(field => field.startsWith('n/'));
+    } catch { return 0; }
+    let count = 0;
+    for (const { directory, expected } of candidates) {
+        // lsof can escape non-printable names. An ambiguous spelling cannot prove absence.
+        if (/[^ -~]|\\/.test(directory) || names.some(n => n.startsWith('n' + directory + '/'))) continue;
+        try { if (await exitedOwner(directory, expected)) count++; }
+        catch { /* Retain unverified if a file or process changed during inspection. */ }
+    }
+    return count;
 }
 
 export async function rolloverWorkers(): Promise<void> {
     const current = await currentWorkerRelease();
     if (!current) throw new Error('Run maintenance through the installed Happy Personal entry');
     const root = join(configuration.happyHomeDir, 'native');
-    const counts = { current: 0, legacy: 0, deferred: 0, migrated: 0, restored: 0, failed: 0, unverified: 0 };
+    const counts = { current: 0, legacy: 0, deferred: 0, migrated: 0, restored: 0, failed: 0, unverified: 0, inactive: 0 };
+    const disconnected: {directory: string; expected: Ready}[] = [];
     let names: string[] = [];
     try { await validateNativeMobileDirectory(root); names = await readdir(root); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
@@ -241,11 +294,17 @@ export async function rolloverWorkers(): Promise<void> {
             if (expected.handoff !== 1) { counts.legacy++; continue; }
             if (expected.release === current) { counts.current++; continue; }
             if (dirname(expected.release) !== dirname(current)) { counts.deferred++; continue; }
-            counts[await askOwner(directory, expected, basename(current))]++;
+            const outcome = await askOwner(directory, expected, basename(current));
+            if (outcome !== 'disconnected') counts[outcome]++;
+            else if (process.platform === 'darwin' && await exitedOwner(directory, expected)) {
+                disconnected.push({ directory, expected });
+            } else counts.unverified++;
         } catch (e) {
             counts.unverified++;
         }
     }
+    counts.inactive = await inactiveCount(disconnected);
+    counts.unverified += disconnected.length - counts.inactive;
     console.log(JSON.stringify(counts));
     if (counts.failed || counts.unverified || counts.restored) process.exitCode = 1;
 }
