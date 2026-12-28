@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { chmod, mkdtemp, mkdir, realpath, readFile, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, realpath, readFile, writeFile, rm, symlink, readlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
@@ -100,6 +101,17 @@ it.runIf(process.platform === 'darwin')('distinguishes exited owners without pro
     };
     const closed = await write('closed');
     const missing = await write('missing');
+    // A Codex server may leave just its private redirect after shutdown.
+    const linked = await write('linked');
+    const backend = join(linked, 'b.sock');
+    const target = '/private/tmp/codex-daemon-' + process.getuid!() + '/' + createHash('sha256').update(backend).digest('hex');
+    await symlink(target, backend);
+    const wrong = await write('wrong');
+    await symlink(target, join(wrong, 'b.sock'));
+    const other = await write('other');
+    await symlink(join(home, 'missing'), join(other, 'b.sock'));
+    const linkedFront = await write('linked-front');
+    await symlink(target, join(linkedFront, 'f.sock'));
     // Leave real, disconnected sockets in the same shape as an exited worker.
     const owner = spawnSync(process.execPath, ['-e',
         'require("node:net").createServer().listen(process.argv[1], () => process.exit(0))', join(closed, 'm.sock')],
@@ -131,11 +143,12 @@ it.runIf(process.platform === 'darwin')('distinguishes exited owners without pro
         Object.assign(configuration, { happyHomeDir: home });
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         await rolloverWorkers();
-        expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ inactive: 2, unverified: 8, migrated: 0 });
+        expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ inactive: 3, unverified: 11, migrated: 0 });
+        expect(await readlink(backend)).toBe(target);
         expect(process.exitCode).toBe(1);
         expect(client).not.toHaveBeenCalled();
         expect(await readFile(join(uncertain, 'rollover.json'), 'utf8')).toBe('{}');
-        for (const directory of [closed, missing, attached]) {
+        for (const directory of [closed, missing, attached, linked, wrong, other, linkedFront]) {
             expect(await readFile(join(directory, 'ready.json'), 'utf8')).toBe(JSON.stringify(prior));
         }
     } finally {

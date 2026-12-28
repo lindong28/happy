@@ -1,8 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { createServer, request, type Server } from 'node:http';
 import { closeSync, openSync, linkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { chmod, lstat, mkdtemp, readFile, readdir, realpath, unlink } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, readFile, readlink, readdir, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -234,25 +235,50 @@ async function optionalStat(path: string) {
     }
 }
 
+// On macOS Codex can leave a redirect for the backend socket. Never follow
+// an arbitrary link or treat a missing link target as proof of an exit.
+async function missingBackend(path: string, uid: number): Promise<string | undefined> {
+    const parent = '/private/tmp/codex-daemon-' + uid;
+    const target = join(parent, createHash('sha256').update(path).digest('hex'));
+    if (await readlink(path) !== target || await realpath('/private/tmp') !== '/private/tmp') return;
+    const info = await optionalStat(parent);
+    if (info && (!info.isDirectory() || info.uid !== uid || (info.mode & 0o077))) return;
+    if (await optionalStat(target)) return;
+    return target;
+}
+
+type ExitCheck = { directory: string; expected: Ready; snapshot: string; backend?: string };
+
 // A stale ready file is not a request to restart a chat. Only report an exit
 // for a private, unchanged record with both hosts gone and no active endpoint.
-async function exitedOwner(directory: string, expected: Ready): Promise<boolean> {
+async function exitedOwner(directory: string, expected: Ready): Promise<ExitCheck | undefined> {
     if (!releaseName.test(basename(expected.release)) || !isAbsolute(expected.cwd)
         || expected.release !== join(dirname(expected.release), basename(expected.release))
         || ![expected.account, expected.threadId, expected.sessionId].every(s => typeof s === 'string' && s.trim())
         || expected.workerPid === expected.backendPid || live(expected.workerPid) || live(expected.backendPid)
-        || await realpath(directory) !== directory || await optionalStat(join(directory, 'rollover.json'))) return false;
+        || await realpath(directory) !== directory || await optionalStat(join(directory, 'rollover.json'))) return;
     const record = await lstat(join(directory, 'ready.json'));
-    if (!record.isFile() || record.uid !== process.getuid?.() || (record.mode & 0o077)) return false;
+    if (!record.isFile() || record.uid !== process.getuid?.() || (record.mode & 0o077)) return;
+    const files = [record];
+    let backend: string | undefined;
     for (const name of ['m.sock', 'f.sock', 'b.sock']) {
-        const st = await optionalStat(join(directory, name));
-        if (st && (!st.isSocket() || st.uid !== record.uid)) return false;
+        const path = join(directory, name);
+        const st = await optionalStat(path);
+        if (!st) continue;
+        if (st.uid !== record.uid) return;
+        if (name === 'b.sock' && st.isSymbolicLink()) {
+            backend = await missingBackend(path, record.uid);
+            if (!backend) return;
+        } else if (!st.isSocket()) return;
+        files.push(st);
     }
     const now = await readWorker(directory);
-    return now.handoff === 1 && matchingReady(now, expected) && !(await optionalStat(join(directory, 'rollover.json')));
+    if (now.handoff !== 1 || !matchingReady(now, expected) || await optionalStat(join(directory, 'rollover.json'))) return;
+    const snapshot = JSON.stringify(files.map(f => [f.dev, f.ino, f.ctimeMs]));
+    return { directory, expected, snapshot, backend };
 }
 
-async function inactiveCount(candidates: {directory: string; expected: Ready}[]) {
+async function inactiveCount(candidates: ExitCheck[]) {
     if (!candidates.length || process.platform !== 'darwin' || !process.getuid) return 0;
     // One bounded, passive read on the managed Mac. Connecting to f.sock to
     // check it would itself affect the worker's terminal/idle state.
@@ -264,10 +290,14 @@ async function inactiveCount(candidates: {directory: string; expected: Ready}[])
         names = stdout.split('\0').filter(field => field.startsWith('n/'));
     } catch { return 0; }
     let count = 0;
-    for (const { directory, expected } of candidates) {
+    for (const { directory, expected, snapshot, backend } of candidates) {
         // lsof can escape non-printable names. An ambiguous spelling cannot prove absence.
         if (/[^ -~]|\\/.test(directory) || names.some(n => n.startsWith('n' + directory + '/'))) continue;
-        try { if (await exitedOwner(directory, expected)) count++; }
+        if (backend && names.some(n => n.startsWith('n' + backend) || n.startsWith('n' + backend.slice('/private'.length)))) continue;
+        try {
+            const after = await exitedOwner(directory, expected);
+            if (after && after.backend === backend && after.snapshot === snapshot) count++;
+        }
         catch { /* Retain unverified if a file or process changed during inspection. */ }
     }
     return count;
@@ -278,7 +308,7 @@ export async function rolloverWorkers(): Promise<void> {
     if (!current) throw new Error('Run maintenance through the installed Happy Personal entry');
     const root = join(configuration.happyHomeDir, 'native');
     const counts = { current: 0, legacy: 0, deferred: 0, migrated: 0, restored: 0, failed: 0, unverified: 0, inactive: 0 };
-    const disconnected: {directory: string; expected: Ready}[] = [];
+    const disconnected: ExitCheck[] = [];
     let names: string[] = [];
     try { await validateNativeMobileDirectory(root); names = await readdir(root); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
@@ -296,9 +326,11 @@ export async function rolloverWorkers(): Promise<void> {
             if (dirname(expected.release) !== dirname(current)) { counts.deferred++; continue; }
             const outcome = await askOwner(directory, expected, basename(current));
             if (outcome !== 'disconnected') counts[outcome]++;
-            else if (process.platform === 'darwin' && await exitedOwner(directory, expected)) {
-                disconnected.push({ directory, expected });
-            } else counts.unverified++;
+            else {
+                const check = process.platform === 'darwin' && await exitedOwner(directory, expected);
+                if (check) disconnected.push(check);
+                else counts.unverified++;
+            }
         } catch (e) {
             counts.unverified++;
         }

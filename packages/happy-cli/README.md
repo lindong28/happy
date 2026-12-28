@@ -103,6 +103,8 @@ pnpm exec vitest run --project unit src/codex/cliArgs.test.ts src/commands/codex
 
 在受管 Mac 上，旧记录可能在后台和执行进程都退出后残留。只有维护连接从未接通、原记录和身份核对一致、没有交接在途，且系统也确认没有进程占用这些会话接口时，才计入 `inactive`。记录会保留，不会据此启动聊天或算作已迁移。已接通后丢失回复、无法核实进程或套接字时仍按 `unverified` 处理。
 
+Codex 退出后，`b.sock` 可能只剩一个指向旧后台的符号链接。维护时会核对本机用户、会话路径、目标是否仍存在和接口占用。只识别与该会话完全对应且前后稳定的失效链接。遇到其他链接或读数有冲突时保留原记录，先核实运行状态，勿手动删除。
+
 ## Daemon
 
 The daemon is a background service that stays running on your machine. It lets you spawn and manage coding sessions remotely — from your phone or the web app — without needing an open terminal.
