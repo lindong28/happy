@@ -190,7 +190,7 @@ public struct SessionActions: Sendable {
         decision: ToolPermission.Decision? = nil,
         updatedInput: JSONValue? = nil
     ) async throws {
-        _ = try await call(sessionId: sessionId, method: "permission", params: Self.permission(
+        _ = try await decisionCall(sessionId: sessionId, method: "permission", params: Self.permission(
             id: permissionId, approved: true, mode: mode, allowedTools: allowedTools, decision: decision, updatedInput: updatedInput
         ))
     }
@@ -203,15 +203,16 @@ public struct SessionActions: Sendable {
         allowedTools: [String]? = nil,
         decision: ToolPermission.Decision? = nil
     ) async throws {
-        _ = try await call(sessionId: sessionId, method: "permission", params: Self.permission(
+        _ = try await decisionCall(sessionId: sessionId, method: "permission", params: Self.permission(
             id: permissionId, approved: false, mode: mode, allowedTools: allowedTools, decision: decision, updatedInput: nil
         ))
     }
 
     /// Answers a question the agent asked (`sessionAnswerQuestion`), echoing
     /// the `kind` the agent published.
-    public func answerQuestion(sessionId: String, id: String, answers: JSONValue, kind: String = "form") async throws {
-        _ = try await call(sessionId: sessionId, method: "communication", params: .object([
+    @discardableResult
+    public func answerQuestion(sessionId: String, id: String, answers: JSONValue, kind: String = "form") async throws -> DecisionReceipt {
+        try await decisionCall(sessionId: sessionId, method: "communication", params: .object([
             "id": .string(id),
             "kind": .string(kind),
             "status": .string("answered"),
@@ -220,12 +221,42 @@ public struct SessionActions: Sendable {
     }
 
     /// Dismisses a question without answering (`sessionCancelCommunication`).
-    public func cancelQuestion(sessionId: String, id: String, kind: String = "form") async throws {
-        _ = try await call(sessionId: sessionId, method: "communication", params: .object([
+    @discardableResult
+    public func cancelQuestion(sessionId: String, id: String, kind: String = "form") async throws -> DecisionReceipt {
+        try await decisionCall(sessionId: sessionId, method: "communication", params: .object([
             "id": .string(id),
             "kind": .string(kind),
             "status": .string("cancelled"),
         ]))
+    }
+
+    /// A positive RPC receipt is from the CLI, not from a later agent turn.
+    public enum DecisionReceipt: Sendable, Equatable {
+        case accepted, unconfirmed
+    }
+
+    /// Only an explicit negative response inside the sealed CLI reply is
+    /// a refusal. A failed relay acknowledgement can follow a successful RPC.
+    public enum DecisionFailure: Error, Sendable, Equatable {
+        case refused, closed
+    }
+
+    private func decisionCall(sessionId: String, method: String, params: JSONValue) async throws -> DecisionReceipt {
+        let answer = try await call(sessionId: sessionId, method: method, params: params)
+        // A legacy permission handler returns void, including an empty
+        // plaintext. Only the session's permission record can confirm it.
+        guard let answer else {
+            if method == "permission" { return .unconfirmed }
+            throw SessionActionError.noAnswer
+        }
+        if answer == .null { return .unconfirmed }
+        guard answer["unconfirmed"] != .bool(true) else { throw SessionActionError.noAnswer }
+        if answer["ok"] == .bool(false) || answer["success"] == .bool(false) {
+            throw answer["closed"] == .bool(true) ? DecisionFailure.closed : DecisionFailure.refused
+        }
+        if let error = answer["error"], error != .null { throw SessionActionError.noAnswer }
+        guard answer["ok"] == .bool(true) || answer["success"] == .bool(true) else { throw SessionActionError.noAnswer }
+        return .accepted
     }
 
     /// Stops the agent's current turn (`sessionAbort`). Rig sessions take no

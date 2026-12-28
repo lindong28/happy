@@ -19,6 +19,10 @@ For live phone session checks, use [iPhone session acceptance](docs/DEVICE-ACCEP
 
 ## Filter sessions by computer
 
+To find an open question or approval, open the upper-left menu and turn on **Needs your input**. It starts off. Choose **All computers** to include other computers. This filter shows active sessions with a pending request in the latest synced state. Reconnect before relying on an empty list. Turn it off again, or tap **Show other sessions** on the empty screen, to see the rest of the history.
+
+Open the original conversation to answer. A receipt from the CLI confirms it received the answer. Check the next turn and its result to see what actually ran. If the response was refused or there is no confirmation, check that same conversation before trying again. An older CLI may leave an approval unconfirmed until the session updates. A closed form alone does not tell you who closed it or whether the work finished.
+
 In a Happy CLI account, the home screen's upper-left menu chooses **All computers** or a computer's name. This is the only connection selector on home. The choice applies to both the flat and project lists, including their archived sessions. Offline computers remain selectable so their history stays readable. The selected name appears in the header; connection and network status temporarily take its place while reconnecting. The selection lasts while this account's home screen stays open; reopening it starts with All computers.
 
 With a computer selected, tap compose to start there. With All computers selected, compose first asks which computer to use; cancelling leaves the list and draft unchanged. The chat's computer picker still lets you change the destination before sending. Changing computers clears the previously selected folder and worktree, since those paths belong to the previous computer. When the selected computer is unavailable, reconnect it or choose another before starting work.

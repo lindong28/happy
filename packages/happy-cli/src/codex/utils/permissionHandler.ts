@@ -5,6 +5,7 @@
  * Extends BasePermissionHandler with Codex-specific configuration.
  */
 
+import { randomUUID } from "node:crypto";
 import { logger } from "@/ui/logger";
 import { ApiSessionClient } from "@/api/apiSession";
 import type { AgentState } from "@/api/types";
@@ -43,6 +44,10 @@ export class CodexPermissionHandler extends BasePermissionHandler {
 
     protected getLogPrefix(): string {
         return '[Codex]';
+    }
+
+    protected override handleMissingPermissionRequest() {
+        return { ok: false, closed: true, error: 'Permission request no longer pending' } as const;
     }
 
     private shouldAutoApprove(toolName: string, toolCallId: string): boolean {
@@ -100,25 +105,28 @@ export class CodexPermissionHandler extends BasePermissionHandler {
             return { decision: 'approved' };
         }
 
+        // The provider can ask for approval again on the same tool call.
+        // A delayed answer must only resolve the exact request it displayed.
+        const requestId = randomUUID();
         const cancel = (): void => {
-            const pending = this.pendingRequests.get(toolCallId);
+            const pending = this.pendingRequests.get(requestId);
             if (!pending) return;
-            this.pendingRequests.delete(toolCallId);
+            this.pendingRequests.delete(requestId);
             pending.resolve({ decision: 'abort' });
             this.session.updateAgentState(current => {
                 const requests = { ...current.requests };
-                const request = requests[toolCallId];
+                const request = requests[requestId];
                 if (!request) return current;
-                delete requests[toolCallId];
+                delete requests[requestId];
                 return { ...current, requests, completedRequests: {
                     ...current.completedRequests,
-                    [toolCallId]: { ...request, completedAt: Date.now(), status: 'canceled', reason: 'Resolved or closed by Codex' },
+                    [requestId]: { ...request, completedAt: Date.now(), status: 'canceled', reason: 'Resolved or closed by Codex' },
                 } };
             });
         };
         const waiting = new Promise<PermissionResult>((resolve, reject) => {
             // Store the pending request
-            this.pendingRequests.set(toolCallId, {
+            this.pendingRequests.set(requestId, {
                 resolve,
                 reject,
                 toolName,
@@ -126,7 +134,7 @@ export class CodexPermissionHandler extends BasePermissionHandler {
             });
 
             // Update agent state with pending request
-            this.addPendingRequestToState(toolCallId, toolName, input);
+            this.addPendingRequestToState(requestId, toolName, input, toolCallId);
 
             signal?.addEventListener('abort', cancel, { once: true });
             if (signal?.aborted) cancel();

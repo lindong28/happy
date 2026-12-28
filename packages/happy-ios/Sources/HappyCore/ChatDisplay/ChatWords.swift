@@ -127,6 +127,8 @@ public struct ChatWords: Equatable, Sendable {
     }
     /// tools.askUserQuestion.submit (views/InlineQuestionForm.tsx 191)
     public var submitAnswer: String { word("tools.askUserQuestion.submit", "Submit Answer") }
+    public var questionClosed: String { word("native.decision.closed", "Question closed") }
+    public var answerReceived: String { word("native.decision.received", "Answer received by CLI") }
     /// common.message: a message screen's title (ToolHeader.tsx 18).
     public var message: String { word("common.message", "Message") }
 

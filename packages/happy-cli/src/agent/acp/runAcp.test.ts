@@ -296,6 +296,32 @@ describe('runAcp', () => {
     await runPromise;
   });
 
+  it('retains Generic ACP void receipts for approved, denied and closed requests', async () => {
+    const runPromise = runAcp({
+      credentials: { token: 'token', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
+      agentName: 'opencode', command: 'opencode', args: ['--acp'],
+    });
+    await vi.waitFor(() => { expect(mocks.backendState.startSessionCalls).toBe(1); });
+    try {
+      const permissions = mocks.backendState.constructorArgs.permissionHandler;
+      const reply = mocks.sessionHandlers.get('permission')!;
+      for (const approved of [true, false]) {
+        const id = `request-${approved}`;
+        const waiting = permissions.handleToolCall(id, 'Bash', { command: 'pwd' });
+        await expect(reply({ id, approved, decision: approved ? 'approved' : 'denied' })).resolves.toBeUndefined();
+        await expect(waiting).resolves.toEqual({ decision: approved ? 'approved' : 'denied' });
+        await expect(reply({ id, approved })).resolves.toBeUndefined();
+      }
+      const waiting = permissions.handleToolCall('closed', 'Bash', {});
+      permissions.abortAll();
+      await expect(waiting).resolves.toEqual({ decision: 'abort' });
+      await expect(reply({ id: 'closed', approved: true })).resolves.toBeUndefined();
+    } finally {
+      await mocks.getKillHandler()!();
+      await runPromise;
+    }
+  });
+
   it('emits thinking messages in default mode', async () => {
     const runPromise = runAcp({
       credentials: { token: 'token', encryption: { type: 'legacy', secret: new Uint8Array(32) } },

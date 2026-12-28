@@ -317,6 +317,7 @@ public struct InlineQuestionForm: Equatable, Sendable {
     /// Set once answered: the summary replaces the form ({} shows "—").
     public var submitted: [String: [String]]?
     public var reply: Reply?
+    public var closedWithoutAnswer = false
 
     /// AskUserQuestionView: questions from the input, all required; the
     /// form is live while the tool runs, and a completed call shows the
@@ -356,9 +357,11 @@ public struct InlineQuestionForm: Equatable, Sendable {
     }
 
     /// RequestUserInputView: the communication the call raised. A form
-    /// with a text-only question is left to the banner.
+    /// with a text-only question is edited in the banner. Its final answers
+    /// belong in the original chat alongside choice-only replies.
     public static func requestUserInput(_ tool: ToolCall, communication: AgentFormCommunication?) -> InlineQuestionForm? {
-        guard let communication, !communication.questions.contains(where: { $0.options.isEmpty }) else { return nil }
+        guard let communication else { return nil }
+        if communication.status == .pending && communication.questions.contains(where: { $0.options.isEmpty }) { return nil }
         var submitted: [String: [String]]?
         if communication.status != .pending {
             var answers: [String: [String]] = [:]
@@ -375,7 +378,8 @@ public struct InlineQuestionForm: Equatable, Sendable {
             },
             canInteract: tool.state == .running && communication.status == .pending,
             submitted: submitted,
-            reply: .communication(id: communication.id, kind: "form")
+            reply: .communication(id: communication.id, kind: "form"),
+            closedWithoutAnswer: communication.status == .cancelled
         )
     }
 

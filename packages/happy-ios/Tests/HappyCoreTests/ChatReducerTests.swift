@@ -229,6 +229,50 @@ final class ChatReducerTests: XCTestCase {
         XCTAssertEqual(row.tool.permission?.allowedTools, ["Bash"])
     }
 
+    func testFreshApprovalMatchesItsArgumentsEvenWhenOldHistoryAndRequestArriveOutOfOrder() throws {
+        let oldInput: JSONValue = ["command": "pwd", "cwd": "old"]
+        let freshInput: JSONValue = ["command": "ls"]
+        let request: JSONValue = ["requests": ["fresh": ["tool": "CodexBash", "toolUseId": "call", "arguments": freshInput]]]
+        let old = ChatRecords.call("old", name: "CodexBash", input: oldInput)
+        for order in ["together", "history first", "request first"] {
+            var state = ChatReducer()
+            switch order {
+            case "together": _ = state.reduce([old], agentState: request)
+            case "history first":
+                _ = state.reduce([old, ChatRecords.result("finished")])
+                _ = state.reduce([], agentState: request)
+            default:
+                _ = state.reduce([], agentState: request)
+                _ = state.reduce([old])
+            }
+            let tool = try ChatRecords.toolRow(state.messages).tool
+            XCTAssertEqual(tool.permission?.id, "fresh", order)
+            XCTAssertEqual(tool.permission?.status, .pending, order)
+            XCTAssertEqual(tool.state, .running, order)
+            XCTAssertEqual(tool.input, freshInput, order)
+            XCTAssertNil(tool.result, order)
+        }
+    }
+
+    func testReissuedApprovalUsesNewRequestAndArgumentsOnSameTool() throws {
+        for status in ["approved", "denied", "canceled"] {
+            var state = ChatReducer()
+            let join: [String: JSONValue] = ["toolUseId": .string("call")]
+            _ = state.reduce([ChatRecords.call("start")], agentState: ChatRecords.permissionState("old", status: status, extra: join))
+            let fresh = ChatRecords.permissionState("fresh", arguments: .string("updated arguments"), extra: join)
+            _ = state.reduce([], agentState: fresh)
+            let tool = try ChatRecords.toolRow(state.messages).tool
+            XCTAssertEqual(tool.permission?.id, "fresh")
+            XCTAssertEqual(tool.permission?.status, .pending)
+            XCTAssertEqual(tool.state, .running)
+            XCTAssertEqual(tool.input, .string("updated arguments"))
+            XCTAssertNil(tool.result)
+            XCTAssertNil(tool.completedAt)
+            _ = state.reduce([], agentState: ChatRecords.permissionState("fresh", status: "denied", extra: join))
+            XCTAssertEqual(try ChatRecords.toolRow(state.messages).tool.permission?.status, .denied)
+        }
+    }
+
     func testSetsHasReadyEventWithoutCreatingVisibleMessages() {
         var state = ChatReducer()
         let event = ChatRecords.agentEvent("r", event: ChatRecords.json(#"{"type":"ready"}"#))

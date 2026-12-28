@@ -328,13 +328,15 @@ public struct FixtureChatControls: ChatControls {
         await world.resolvePermission(sessionId: sessionId, permissionId: permissionId, approved: false, decision: decision)
     }
 
-    public func answerQuestion(sessionId: String, id: String, answers: JSONValue, kind: String) async throws {
+    public func answerQuestion(sessionId: String, id: String, answers: JSONValue, kind: String) async throws -> SessionActions.DecisionReceipt {
         try await Task.sleep(for: .milliseconds(300))
         await world.answer(sessionId: sessionId, questionId: id, cancelled: false)
+        return .accepted
     }
 
-    public func cancelQuestion(sessionId: String, id: String, kind: String) async throws {
+    public func cancelQuestion(sessionId: String, id: String, kind: String) async throws -> SessionActions.DecisionReceipt {
         await world.answer(sessionId: sessionId, questionId: id, cancelled: true)
+        return .accepted
     }
 
     public func abort(sessionId: String) async throws {

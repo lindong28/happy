@@ -23,6 +23,10 @@ Arrange one bounded period of Mac/phone availability if the controller needs the
 
 ## Enter and verify through the intended app
 
+For a decision, start on Home with **All computers**. Compare the same sessions before and after selecting **Needs your input**, then narrow the computer selection. Distinguish a real question and an approval from a finished unread turn and an interrupted worker. Recheck after the other device answers, the original request closes or the phone reconnects. A cached list can still reflect an earlier state.
+
+Use the exact question or approval control for the intended request. Sending unrelated free text while forms are pending can dismiss forms in this client. A rejected or unconfirmed submission requires a readback of that request before another action. Record the phone's display, the CLI result and the next turn separately.
+
 1. Observe the current controller/window, Happy app and target conversation. For mirroring, confirm the actual phone surface, not merely the foreground process name. An app-scoped element operation is preferable to global keyboard input; it still needs conversation and composer checks.
 2. Inspect the composer. An existing draft is not permission to delete or send it. If its ownership or contents cannot be safely established, pause this input and preserve the draft. Do not print suspicious contents into the transcript.
 3. Enter only the prepared marker. Prefer direct text entry that does not consume the shared clipboard. If the available path requires paste, first establish which clipboard the controller actually consumes and verify that this source contains exactly the nonsecret marker. Mac `pbcopy` success does not establish the iPhone clipboard value: a previous mirroring test pasted an old phone value after the Mac clipboard had been replaced. If the actual source cannot be verified safely, use a verified direct-input path or pause this input step. Do not discover the clipboard source by pasting unknown contents into the app; composer inspection afterward is too late to prevent exposure in a screenshot.

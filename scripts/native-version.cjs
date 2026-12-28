@@ -88,7 +88,7 @@ const FILES = {
   ios: [
     ['packages/happy-ios/project.yml', /^(\s*MARKETING_VERSION: ")([^"]*)(")$/gm, 1],
     ['packages/happy-ios/AppClip/project.yml', /^(\s*MARKETING_VERSION: ")([^"]*)(")$/gm, 1],
-    ...['Development', 'Preview', 'Production'].map(variant => [
+    ...['Development', 'Preview', 'Production', 'Personal'].map(variant => [
       `packages/happy-ios/App/Info-${variant}.plist`,
       /(<key>CFBundleShortVersionString<\/key>\s*<string>)([^<]*)(<\/string>)/g, 1,
     ]),
@@ -110,11 +110,15 @@ function setVersion(platform, version, root = ROOT) {
 }
 
 function currentVersion(platform, root = ROOT) {
-  const [file, pattern] = FILES[platformOf(platform)][0];
-  const text = fs.readFileSync(path.join(root, file), 'utf8');
-  const match = new RegExp(pattern.source, pattern.flags.replace('g', '')).exec(text);
-  if (!match) throw new Error(`${file}: no version setting`);
-  return match[2];
+  let version;
+  for (const [file, pattern] of FILES[platformOf(platform)]) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    const match = new RegExp(pattern.source, pattern.flags.replace('g', '')).exec(text);
+    if (!match) throw new Error(`${file}: no version setting`);
+    version ??= match[2];
+    if (version !== match[2]) throw new Error(`${file}: expected ${version}, found ${match[2]}`);
+  }
+  return version;
 }
 
 function main(argv) {

@@ -104,6 +104,15 @@ public struct ToolCall: Equatable, Sendable {
     }
 }
 
+extension ToolCall {
+    /// Only explicit request-to-call joins have independent argument snapshots.
+    /// Ordinary tool patches continue to merge by their single call id.
+    var hasSeparatePendingRequest: Bool {
+        guard let callId, let permission else { return false }
+        return permission.status == .pending && permission.id != callId
+    }
+}
+
 public struct UserTextMessage: Equatable, Sendable {
     public var id: String
     public var localId: String?

@@ -10,8 +10,8 @@ import HappyWire
 public protocol ChatControls: Sendable {
     func allow(sessionId: String, permissionId: String, mode: String?, allowedTools: [String]?, decision: ToolPermission.Decision?, updatedInput: JSONValue?) async throws
     func deny(sessionId: String, permissionId: String, mode: String?, allowedTools: [String]?, decision: ToolPermission.Decision?) async throws
-    func answerQuestion(sessionId: String, id: String, answers: JSONValue, kind: String) async throws
-    func cancelQuestion(sessionId: String, id: String, kind: String) async throws
+    @discardableResult func answerQuestion(sessionId: String, id: String, answers: JSONValue, kind: String) async throws -> SessionActions.DecisionReceipt
+    @discardableResult func cancelQuestion(sessionId: String, id: String, kind: String) async throws -> SessionActions.DecisionReceipt
     func abort(sessionId: String) async throws
 }
 

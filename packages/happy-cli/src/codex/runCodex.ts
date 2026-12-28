@@ -68,7 +68,10 @@ import {
 } from './codexPrompt';
 import { discoverCodexSkillCommands } from './codexSkills';
 import { CodexRemoteModeState } from './remoteModeState';
-import { QuestionForms, QuestionDeliveryError, bindQuestionFormDisplay } from './questionForms';
+import {
+    QuestionForms, QuestionDeliveryError, QuestionWithdrawnError, checkQuestionTurn,
+    bindQuestionFormDisplay, withdrawQuestionReply, type QueuedQuestionReply,
+} from './questionForms';
 import { nativeQuestionForm, nativeQuestionAnswers, asyncQuestionForm, asyncQuestionReply, type AsyncQuestionItem } from './userQuestions';
 import {
     codexGoalActionCapabilities,
@@ -373,24 +376,24 @@ async function runCodexSession(opts: RunCodexOptions, native?: NativeOwner): Pro
 
     const messageQueue = new MessageQueue2<EnhancedMode>(hashCodexEnhancedMode);
     const questionForms = new QuestionForms();
-    const queuedQuestionReplies = new Map<string, { threadId: string; formId: string; resolve: () => void; reject: (error: Error) => void }>();
+    const queuedQuestionReplies = new Map<string, QueuedQuestionReply>();
     questionForms.on('cancel', (formId: string) => {
         for (const [id, reply] of queuedQuestionReplies) {
             if (reply.formId !== formId) continue;
             queuedQuestionReplies.delete(id);
-            reply.reject(new QuestionDeliveryError('Question cancelled before submission'));
+            withdrawQuestionReply(reply);
         }
     });
     const cancelQuestions = (): void => {
         questionForms.cancelAll();
-        for (const reply of queuedQuestionReplies.values()) reply.reject(new QuestionDeliveryError('Question cancelled'));
+        for (const reply of queuedQuestionReplies.values()) withdrawQuestionReply(reply);
         queuedQuestionReplies.clear();
     };
     questionForms.on('change', () => session.updateAgentState(current => ({ ...current, ...questionForms.snapshot() })));
     questionForms.on('submissionError', () => session.sendSessionEvent({
         type: 'message', message: 'Question reply could not be confirmed. Check the running Codex session before sending it again.',
     }));
-    session.rpcHandlerManager.registerHandler('communication', value => questionForms.reply(value));
+    session.rpcHandlerManager.registerHandler('communication', value => questionForms.replyRPC(value));
 
     session.onFileEvent((fileEvent) => {
         releaseGate.changed();
@@ -926,7 +929,7 @@ async function runCodexSession(opts: RunCodexOptions, native?: NativeOwner): Pro
                     if (typeof threadId !== 'string' || threadId !== client.threadId) throw new QuestionDeliveryError('Question belongs to another Codex thread');
                     const text = asyncQuestionReply(form, answers);
                     if (client.turnId) {
-                        try { await client.steerTurn(text); }
+                        try { await client.steerTurn(text, questionForms.beforeSteer(formId)); }
                         catch (error) {
                             if (error instanceof CodexRequestRejected && [-32600, -32602].includes(error.code)) throw new QuestionDeliveryError(error.message);
                             throw error;
@@ -1455,10 +1458,12 @@ async function runCodexSession(opts: RunCodexOptions, native?: NativeOwner): Pro
                     clientUserMessageId,
                     beforeSend: () => {
                         if (shouldExit) throw new Error('Session stopped before input submission');
+                        checkQuestionTurn(queuedQuestionReplies, questionReplyId, questionReply, client.threadId);
                         if (nativeChat) {
                             nativeChat.inputSeq = Math.max(nativeChat.inputSeq, consumedInputSeq);
                             writeNativeChat(nativeChat);
                         }
+                        if (questionReply) questionReply.attempted = true;
                     },
                     model: message.mode.model,
                     approvalPolicy: executionPolicy.approvalPolicy,
@@ -1493,6 +1498,7 @@ async function runCodexSession(opts: RunCodexOptions, native?: NativeOwner): Pro
                         : error instanceof Error ? error : new Error('Question delivery failed'));
                     if (questionReplyId) queuedQuestionReplies.delete(questionReplyId);
                 }
+                if (error instanceof QuestionWithdrawnError) continue;
                 // Only actual errors reach here (process crash, connection failure, etc.)
                 logger.warn('Error in codex session:', error);
                 messageBuffer.addMessage('Process exited unexpectedly', 'status');

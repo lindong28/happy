@@ -3,6 +3,8 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { CodexAppServerClient } from './codexAppServerClient';
 import { CodexPermissionHandler } from './utils/permissionHandler';
+import { QuestionForms, QuestionWithdrawnError, checkQuestionTurn, withdrawQuestionReply } from './questionForms';
+import { nativeQuestionAnswers, nativeQuestionForm } from './userQuestions';
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentState } from '@/api/types';
 
@@ -20,6 +22,7 @@ function harness() {
         pendingTurnCompletion: { turnId: string; resolve(aborted: boolean): void } | null;
         handleServerRequest(id: number, method: string, params: unknown): Promise<void>;
         handleNotification(method: string, params: unknown): void;
+        cancelServerRequests(): void;
     };
     dispatcher.process = { stdin: input };
     dispatcher._threadId = 'thread';
@@ -27,6 +30,100 @@ function harness() {
 }
 
 describe('Codex peer lifecycle', () => {
+    function questionHarness() {
+        const h = harness();
+        const forms = new QuestionForms();
+        h.client.setQuestionHandler(async (request, signal) => {
+            const id = `question-${request.requestId}`;
+            const questions = nativeQuestionForm(request.questions);
+            const cancel = () => forms.cancel(id);
+            const waiting = forms.ask(id, questions);
+            signal.addEventListener('abort', cancel, { once: true });
+            if (signal.aborted) cancel();
+            try {
+                const answers = await waiting;
+                return answers ? nativeQuestionAnswers(questions, answers) : { answers: {} };
+            } finally {
+                signal.removeEventListener('abort', cancel);
+            }
+        });
+        const params = { threadId: 'thread', turnId: 'turn', itemId: 'item', questions: [
+            { id: 'q', header: '', question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] },
+        ] };
+        const reply = { id: 'question-7', kind: 'form', status: 'answered', answers: { q: { options: ['B'] } } };
+        return { ...h, forms, params, reply };
+    }
+
+    it('writes a normal answer to the original native request and forwards the subsequent turn completion', async () => {
+        const h = questionHarness();
+        const events: unknown[] = [];
+        h.client.setEventHandler(event => events.push(event));
+        const waiting = h.dispatcher.handleServerRequest(7, 'item/tool/requestUserInput', h.params);
+        await expect(h.forms.reply(h.reply)).resolves.toEqual({ ok: true });
+        await waiting;
+        expect(h.output.map(line => JSON.parse(line))).toEqual([{ jsonrpc: '2.0', id: 7, result: { answers: { q: { answers: ['B'] } } } }]);
+        h.dispatcher.handleNotification('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } });
+        expect(events).toContainEqual(expect.objectContaining({ type: 'task_complete', turn_id: 'turn' }));
+    });
+
+    it.each(['peer', 'disconnect'] as const)('does not report or send an answer when %s closes its native request during submission', async close => {
+        const h = questionHarness();
+        const waiting = h.dispatcher.handleServerRequest(7, 'item/tool/requestUserInput', h.params);
+        const other = h.dispatcher.handleServerRequest(8, 'item/tool/requestUserInput', h.params);
+        const submission = h.forms.reply(h.reply);
+        if (close === 'peer') {
+            h.dispatcher.handleNotification('serverRequest/resolved', { threadId: 'other', requestId: 7 });
+            expect(h.forms.snapshot().communications['question-7']).toBeDefined();
+            h.dispatcher.handleNotification('serverRequest/resolved', { threadId: 'thread', requestId: 7 });
+            expect(h.forms.snapshot().communications['question-8']).toBeDefined();
+        } else {
+            h.dispatcher.cancelServerRequests();
+        }
+        await expect(submission).rejects.toThrow('Question closed before submission was confirmed');
+        await waiting;
+        expect(h.forms.snapshot().completedCommunications['question-7']).toMatchObject({ status: 'cancelled' });
+        expect(h.forms.snapshot().completedCommunications['question-7'].answers).toBeUndefined();
+        expect(h.output).toEqual([]);
+        h.dispatcher.cancelServerRequests();
+        await other;
+        expect(h.output).toEqual([]);
+    });
+
+    it.each(['start', 'steer', 'changed turn'])('checks %s at the real input gate after cancellation or a turn change', async path => {
+        const { client, dispatcher, output } = harness();
+        let release!: () => void;
+        client.nativeInputGate = async send => {
+            await new Promise<void>(resolve => { release = resolve; });
+            return send();
+        };
+        const forms = new QuestionForms();
+        forms.open('answer', [], async () => {});
+        const selected = { threadId: 'thread' };
+        const queued = new Map([['answer', selected]]);
+        if (path !== 'start') dispatcher._turnId = 'active';
+        const sending = path === 'start' ? client.sendTurnAndWait('answer', {
+            beforeSend: () => checkQuestionTurn(queued, 'answer', selected, client.threadId),
+        }) : client.steerTurn('answer', forms.beforeSteer('answer'));
+        expect(output).toEqual([]);
+        if (path === 'changed turn') dispatcher._turnId = 'new';
+        else {
+            forms.cancel('answer');
+            queued.delete('answer');
+        }
+        release();
+        await expect(sending).rejects.toThrow(path === 'changed turn' ? 'Codex turn changed' : QuestionWithdrawnError);
+        expect(output).toEqual([]);
+    });
+
+    it('does not call an in-flight dispatch a known rejection', () => {
+        const errors: Error[] = [];
+        for (const attempted of [false, true]) {
+            withdrawQuestionReply({ threadId: 't', formId: 'f', attempted, resolve: () => {}, reject: e => errors.push(e) });
+        }
+        expect(errors[0]).toBeInstanceOf(QuestionWithdrawnError);
+        expect(errors[1]).not.toBeInstanceOf(QuestionWithdrawnError);
+    });
+
     it('does not consume input while an earlier interrupt is pending or after shutdown before dispatch', async () => {
         const { client, dispatcher, output } = harness();
         let release!: () => void;
@@ -90,8 +187,8 @@ describe('Codex peer lifecycle', () => {
         expect(Object.keys(state.requests ?? {})).toHaveLength(2);
         dispatcher.handleNotification('serverRequest/resolved', { threadId: 'thread', requestId: 17 });
         await one;
-        expect(Object.keys(state.requests ?? {})).toEqual(['thread:two']);
-        expect(state.completedRequests?.['thread:one']).toMatchObject({ status: 'canceled' });
+        expect(Object.values(state.requests ?? {}).map(r => r.toolUseId)).toEqual(['thread:two']);
+        expect(Object.values(state.completedRequests ?? {})).toMatchObject([{ toolUseId: 'thread:one', status: 'canceled' }]);
         expect(output).toEqual([]);
         permissions.abortAll();
         await two;

@@ -128,9 +128,23 @@ final class InlineQuestionFormTests: XCTestCase {
         XCTAssertEqual(InlineQuestionForm.requestUserInput(tool, communication: answered)?.canInteract, false)
         let cancelled = AgentFormCommunication(id: "r1", questions: questions, status: .cancelled, answers: nil)
         XCTAssertEqual(InlineQuestionForm.requestUserInput(tool, communication: cancelled)?.submitted, [:])
+        XCTAssertEqual(InlineQuestionForm.requestUserInput(tool, communication: cancelled)?.closedWithoutAnswer, true)
+        XCTAssertEqual(InlineQuestionForm.requestUserInput(tool, communication: answered)?.closedWithoutAnswer, false)
         // A written-answer question is the banner's.
         let textOnly = AgentFormCommunication(id: "r1", questions: [AgentQuestion(json: written)!], status: .pending, answers: nil)
         XCTAssertNil(InlineQuestionForm.requestUserInput(tool, communication: textOnly))
+        for fields in [textOnly.questions, textOnly.questions + questions] {
+            let id = try XCTUnwrap(fields.first?.id)
+            let completed = AgentFormCommunication(
+                id: "r1", questions: fields, status: .answered,
+                answers: [id: AgentQuestionAnswer(options: [], custom: "the original scope")])
+            let summary = try XCTUnwrap(InlineQuestionForm.requestUserInput(tool, communication: completed))
+            XCTAssertEqual(summary.submitted?[id], ["the original scope"])
+            XCTAssertFalse(summary.canInteract)
+            XCTAssertFalse(summary.closedWithoutAnswer)
+            let closed = AgentFormCommunication(id: "r1", questions: fields, status: .cancelled, answers: nil)
+            XCTAssertEqual(InlineQuestionForm.requestUserInput(tool, communication: closed)?.closedWithoutAnswer, true)
+        }
         XCTAssertNil(InlineQuestionForm.requestUserInput(tool, communication: nil))
     }
 }

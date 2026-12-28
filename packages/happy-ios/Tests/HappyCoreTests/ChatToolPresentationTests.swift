@@ -124,6 +124,29 @@ final class ChatToolPresentationTests: XCTestCase {
 }
 
 final class ChatPermissionButtonsTests: XCTestCase {
+    func testModeChangeRequiresTheOriginalApprovalAndScope() throws {
+        for mode in [nil, "acceptEdits", "bypassPermissions"] as [String?] {
+            let reply = PermissionReply(allow: true, mode: mode, permissionMode: mode ?? "default")
+            let pending = ChatRecords.storeSession(agentState: ChatRecords.permissionState())
+            let check = try XCTUnwrap(PermissionModeConfirmation(sessionId: "s", id: "call", reply: reply, record: pending))
+            let fields = mode.map { ["mode": JSONValue.string($0)] } ?? [:]
+            let accepted = ChatRecords.permissionState(status: "approved", extra: fields)
+            let after = ChatRecords.storeSession(agentState: accepted)
+            XCTAssertTrue(check.confirmed(in: after))
+            XCTAssertFalse(check.confirmed(in: pending))
+            XCTAssertFalse(check.confirmed(in: ChatRecords.storeSession("other", agentState: accepted)))
+            XCTAssertNil(PermissionModeConfirmation(sessionId: "s", id: "call", reply: reply, record: after))
+            for mismatch in [
+                ChatRecords.permissionState("other", status: "approved", extra: fields),
+                ChatRecords.permissionState(status: "denied", extra: fields),
+                ChatRecords.permissionState(status: "approved", arguments: .string("different"), extra: fields),
+                ChatRecords.permissionState(status: "approved", extra: ["mode": .string("wrong")]),
+            ] {
+                XCTAssertFalse(check.confirmed(in: ChatRecords.storeSession(agentState: mismatch)))
+            }
+        }
+    }
+
     private func kinds(_ name: String, flavor: String? = nil) -> [PermissionButton.Kind] {
         ChatPermissionButtons.buttons(ToolPermission(id: "p", status: .pending), toolName: name, toolInput: [:], flavor: flavor).map(\.kind)
     }

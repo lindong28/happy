@@ -1349,11 +1349,18 @@ export class CodexAppServerClient {
     }
 
     /** Add user input to the active native turn without introducing a supervisor turn. */
-    async steerTurn(text: string): Promise<void> {
+    async steerTurn(text: string, beforeSend?: () => void): Promise<void> {
         if (!this._threadId || !this._turnId) throw new CodexRequestRejected('No active Codex turn', -32600);
+        const threadId = this._threadId;
+        const turnId = this._turnId;
         await this.request('turn/steer', {
-            threadId: this._threadId, expectedTurnId: this._turnId,
+            threadId, expectedTurnId: turnId,
             input: [{ type: 'text', text }],
+        }, undefined, () => {
+            beforeSend?.();
+            if (this._threadId !== threadId || this._turnId !== turnId) {
+                throw new CodexRequestRejected('Codex turn changed before submission', -32600);
+            }
         });
     }
 

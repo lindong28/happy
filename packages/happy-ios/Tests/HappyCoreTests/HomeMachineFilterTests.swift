@@ -28,6 +28,77 @@ final class HomeMachineFilterTests: XCTestCase {
         return input
     }
 
+    func testDecisionFilterTakesOnlyActivePendingRecordsOnTheSelectedComputer() throws {
+        for grouping in ["flat", "project"] {
+            var snapshot = fixture()
+            snapshot.settings.pending["sessionListGrouping"] = .string(grouping)
+            snapshot.sessions[0].agentState = ["requests": ["p": ["tool": "Bash"]]]
+            let form: JSONValue = ["kind": "form", "form": ["questions": [[
+                "id": "zone", "header": "Scope", "question": "Which area?", "allowCustom": .bool(true),
+            ]]]]
+            snapshot.sessions[1].agentState = ["communications": ["q": form]]
+            snapshot.sessions[2].agentState = ["communications": ["q": form], "completedCommunications": ["q": [:]]]
+            snapshot.sessions[3].agentState = snapshot.sessions[0].agentState
+            var request = input(snapshot, nil)
+            let original = try XCTUnwrap(HomeDerivation.derive(request, applied: .init()))
+            request.decisionsOnly = true
+            let pending = try XCTUnwrap(HomeDerivation.derive(request, applied: original.state))
+            let ids = try XCTUnwrap(pending.output.content.list).rows.compactMap(\.sessionId)
+            XCTAssertEqual(Set(ids), Set(snapshot.sessions.prefix(2).map(\.id)))
+            XCTAssertEqual(pending.output.machines, original.output.machines)
+            request.selectedMachineId = "mini"
+            let mini = try XCTUnwrap(HomeDerivation.derive(request, applied: pending.state))
+            XCTAssertEqual(mini.output.content.list?.rows.compactMap(\.sessionId), [snapshot.sessions[1].id])
+            request.snapshot?.sessions[1].agentState = ["completedCommunications": ["q": [:]]]
+            let cleared = try XCTUnwrap(HomeDerivation.derive(request, applied: mini.state))
+            XCTAssertEqual(cleared.output.content, .noSessions)
+            request.decisionsOnly = false
+            let restored = try XCTUnwrap(HomeDerivation.derive(request, applied: cleared.state))
+            XCTAssertEqual(restored.output.content.list?.rows.compactMap(\.sessionId), [snapshot.sessions[1].id])
+            XCTAssertEqual(restored.output.selectedMachineId, "mini")
+        }
+    }
+
+    func testDecisionFilterAgreesWithChatAfterRemoteReplyRewindOrInvalidPayload() throws {
+        var snapshot = fixture()
+        snapshot.sessions[0].agentState = ["requests": ["a": ["tool": "Bash"]], "completedRequests": ["a": ["status": "approved"]]]
+        snapshot.sessions[1].agentState = ["requests": ["p": [:]], "communications": ["q": ["kind": "form", "form": ["questions": [[:]]]]]]
+        snapshot.sessions[2].agentState = ["requests": ["instance": ["tool": "Bash", "toolUseId": "t:cmd:2"]]]
+        var metadata = try XCTUnwrap(snapshot.sessions[2].metadata?.objectValue)
+        metadata["codexRewind"] = [
+            "version": .number(1), "legacyThroughSeq": .number(0), "legacyInputSeq": .number(0),
+            "discardedTurnIds": [], "discardedInputRanges": [], "discardedCallIds": ["t:cmd"],
+        ]
+        snapshot.sessions[2].metadata = .object(metadata)
+        var request = input(snapshot, nil)
+        request.decisionsOnly = true
+        let cleared = try XCTUnwrap(HomeDerivation.derive(request, applied: .init()))
+        XCTAssertEqual(cleared.output.content, .noSessions)
+        request.snapshot?.sessions[2].agentState = ["requests": ["new": ["tool": "Bash", "toolUseId": "t:other"]]]
+        let next = try XCTUnwrap(HomeDerivation.derive(request, applied: cleared.state))
+        XCTAssertEqual(next.output.content.list?.rows.compactMap(\.sessionId), [snapshot.sessions[2].id])
+    }
+
+    func testDecisionFilterPreservesFirstSyncLinkAndOfflineStates() throws {
+        var snapshot = fixture()
+        snapshot.sessions = []
+        var request = input(snapshot, nil)
+        request.decisionsOnly = true
+        func kind() throws -> HomeContent.Kind {
+            try XCTUnwrap(HomeDerivation.derive(request, applied: .init())).output.content.kind
+        }
+        XCTAssertEqual(try kind(), .noSessions)
+        request.snapshot?.sessionsSynced = false
+        XCTAssertEqual(try kind(), .loading)
+        request.snapshot?.sessionsSynced = true
+        for index in snapshot.machines.machines.indices { request.snapshot?.machines.machines[index].active = false }
+        XCTAssertEqual(try kind(), .offline)
+        request.snapshot?.machines.machines = []
+        XCTAssertEqual(try kind(), .link)
+        request.snapshot?.machines.synced = false
+        XCTAssertEqual(try kind(), .loading)
+    }
+
     func testAllAndEachComputerInBothGroupingsIncludeOnlyTheirHistory() throws {
         for grouping in ["flat", "project"] {
             var snapshot = fixture()

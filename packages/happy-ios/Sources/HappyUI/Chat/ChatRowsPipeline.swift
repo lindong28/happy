@@ -306,9 +306,7 @@ enum ChatRows {
                 busy = call.tool.permission.flatMap { view.permissionBusy[$0.id] }
                 if let form = questionForm(call.tool, agentState: agentState) {
                     forms[call.id] = ChatQuestionForm(tool: call.tool, form: form)
-                    var state = view.questionDrafts[call.id] ?? ChatQuestionState(form: form)
-                    state.form = form
-                    question = state
+                    question = ChatQuestionState.restoring(view.questionDrafts[call.id], form: form)
                 }
             }
             return ChatRowInput(

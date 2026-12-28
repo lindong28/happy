@@ -130,6 +130,59 @@ final class OpsRPCTests: XCTestCase {
         } catch { XCTAssertEqual(error as? SessionActionError, .failed("bad picture")) }
     }
 
+    func testDecisionRPCDoesNotTreatRelayDeliveryAsAcceptance() async throws {
+        // The relay delivered the RPC. Its encrypted reply is from the CLI.
+        answer(.object(["ok": .bool(false), "closed": .bool(true), "error": .string("Question no longer pending")]))
+        for action in ["answer", "cancel", "allow", "deny"] {
+            do {
+                switch action {
+                case "answer": try await sessions.answerQuestion(sessionId: "s", id: "q", answers: [:])
+                case "cancel": try await sessions.cancelQuestion(sessionId: "s", id: "q")
+                case "allow": try await sessions.allow(sessionId: "s", permissionId: "p")
+                default: try await sessions.deny(sessionId: "s", permissionId: "p")
+                }
+                XCTFail("The CLI refused \(action)")
+            } catch {
+                XCTAssertEqual(error as? SessionActions.DecisionFailure, .closed)
+            }
+        }
+        answer(.object(["ok": .bool(true)]))
+        let accepted = try await sessions.answerQuestion(sessionId: "s", id: "q", answers: [:])
+        XCTAssertEqual(accepted, .accepted)
+        answer(.null)
+        let legacy = try await sessions.cancelQuestion(sessionId: "s", id: "q")
+        XCTAssertEqual(legacy, .unconfirmed)
+        let empty = try RecordCipher(key: fixture.dataKey).encrypt(bytes: Data())
+        rpc.answer = { _ in RPCCallResult(ok: true, result: empty) }
+        try await sessions.allow(sessionId: "s", permissionId: "p")
+        try await sessions.deny(sessionId: "s", permissionId: "p")
+        answer(.object(["success": .bool(false), "message": .string("Closed")]))
+        do {
+            try await sessions.cancelQuestion(sessionId: "s", id: "q")
+            XCTFail("The CLI refused cancellation")
+        } catch { XCTAssertEqual(error as? SessionActions.DecisionFailure, .refused) }
+        for reply: JSONValue in [
+            .object(["unconfirmed": .bool(true), "error": .string("timeout")]),
+            .object(["error": .string("same error")]),
+        ] {
+            answer(reply)
+            do {
+                try await sessions.cancelQuestion(sessionId: "s", id: "q")
+                XCTFail("No confirmed outcome")
+            } catch { XCTAssertEqual(error as? SessionActionError, .noAnswer) }
+        }
+        rpc.answer = { _ in RPCCallResult(ok: false, error: "same error") }
+        do {
+            try await sessions.allow(sessionId: "s", permissionId: "p")
+            XCTFail("The relay lost the acknowledgement")
+        } catch { XCTAssertEqual(error as? SessionActionError, .failed("same error")) }
+        rpc.answer = { _ in RPCCallResult(ok: true, result: "unreadable") }
+        do {
+            try await sessions.answerQuestion(sessionId: "s", id: "q", answers: [:])
+            XCTFail("No readable answer")
+        } catch { XCTAssertEqual(error as? SessionActionError, .noAnswer) }
+    }
+
     func testPermissionsCommunicationsAndAbortExactPayloads() async throws {
         answer(.null)
         try await sessions.allow(

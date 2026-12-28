@@ -54,7 +54,8 @@ describe('CodexPermissionHandler', () => {
             { command: 'pwd' },
         );
 
-        expect(getState().requests.call_exec_123).toMatchObject({
+        expect(Object.values(getState().requests)[0]).toMatchObject({
+            toolUseId: 'call_exec_123',
             tool: 'Bash',
             arguments: { command: 'pwd' },
         });

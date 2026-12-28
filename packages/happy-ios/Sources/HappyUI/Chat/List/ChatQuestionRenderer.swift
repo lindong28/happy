@@ -12,6 +12,14 @@ struct ChatQuestionState: Equatable, Sendable {
     var sent: [String: [String]]?
     var submitting = false
 
+    static func restoring(_ draft: Self?, form: InlineQuestionForm) -> Self {
+        guard var draft, draft.form.reply == form.reply, draft.form.questions == form.questions else {
+            return Self(form: form)
+        }
+        draft.form = form
+        return draft
+    }
+
     /// What the summary shows once answered.
     var submitted: [String: [String]]? { form.submitted ?? sent }
     var canInteract: Bool { form.canInteract && submitted == nil }
@@ -23,8 +31,14 @@ extension ChatRowRenderer {
     /// Its text at the rows' size; the marks, the 44 minimum and the
     /// paddings keep theirs.
     static func questionForm(_ state: ChatQuestionState, toolId: String, text: ChatRowText) -> ChatStackEntry {
+        if state.form.closedWithoutAnswer {
+            let label = MeasuredText(ChatTextStyles.inlineSubmittedValue.string(text.words.questionClosed, color: Palette.textSecondary, in: text.environment))
+            return section(nil, .text(label), text: text)
+        }
         if let submitted = state.submitted {
-            return section(nil, .stack(state.form.questions.map { question in
+            let label: String?
+            if case .communication = state.form.reply { label = text.words.answerReceived } else { label = nil }
+            return section(label, .stack(state.form.questions.map { question in
                 submittedLine(question, answer: submitted[question.id], text: text)
             }, gap: 8), text: text)
         }

@@ -257,6 +257,7 @@ public struct HomeUpdate: Sendable {
     public var archiveSettings: HomeArchiveSettings?
     public var machines: [HomeMachineOption] = []
     public var selectedMachineId: String? = nil
+    public var decisionsOnly = false
 }
 
 /// Home's derivation: snapshot to content to changeset, off the main thread.
@@ -281,6 +282,7 @@ public enum HomeDerivation {
         /// retain their existing derivation and update path.
         public var preparesArchives = false
         public var selectedMachineId: String? = nil
+        public var decisionsOnly = false
 
         public init(
             snapshot: LegacyHomeSnapshot? = nil,
@@ -308,6 +310,7 @@ public enum HomeDerivation {
         public var archiveSettings: HomeArchiveSettings?
         public var machines: [HomeMachineOption] = []
         public var selectedMachineId: String? = nil
+        public var decisionsOnly = false
 
         public init(content: HomeContent? = nil, dock: LegacyHomeSnapshot? = nil, grouping: SessionListGrouping? = nil) {
             self.content = content
@@ -320,17 +323,36 @@ public enum HomeDerivation {
     public static func derive(_ input: Input, applied: Applied) -> (output: HomeUpdate, state: Applied)? {
         guard let fullSnapshot = input.snapshot else { return nil }
         let machines = HomeMachineOption.collect(fullSnapshot)
-        let snapshot = HomeMachineFilter.snapshot(fullSnapshot, selectedId: input.selectedMachineId, options: machines)
+        var snapshot = HomeMachineFilter.snapshot(fullSnapshot, selectedId: input.selectedMachineId, options: machines)
+        if input.decisionsOnly {
+            snapshot.sessions = snapshot.sessions.filter { record in
+                guard record.active else { return false }
+                if record.hasCurrentPermissionRequest { return true }
+                return AgentCommunications.pending(record.agentState).contains { item in
+                    if case .form = item.kind { return !item.id.isEmpty }
+                    return false
+                }
+            }
+        }
         let clock = input.clock ?? SessionList.Clock()
         let derivedState = HomeState(snapshot, clock: clock, unknownMachine: input.unknownMachine)
-        let state: HomeState = input.selectedMachineId != nil && derivedState == .link ? .noSessions : derivedState
+        let state: HomeState
+        if input.decisionsOnly && snapshot.sessions.isEmpty {
+            switch derivedState {
+            case .noSessions: state = snapshot.sessionsSynced ? .noSessions : .loading
+            case .loading, .link, .offline, .list: state = derivedState
+            }
+        } else {
+            state = input.selectedMachineId != nil && derivedState == .link ? .noSessions : derivedState
+        }
         let content = HomeContent(state, expandedProjects: input.expandedProjects, draftSessionIds: input.draftSessionIds)
         let dock = input.includesDock ? NewSessionSnapshot.rendered(fullSnapshot) : nil
         let dockChanged = dock != nil && dock != applied.dock
         let grouping = AccountSettings(snapshot.settings).sessionListGrouping
         let archiveModels = input.preparesArchives ? HomeArchiveModels.make(snapshot: snapshot, expandedProjects: input.expandedProjects, draftSessionIds: input.draftSessionIds, clock: clock, unknownMachine: input.unknownMachine, offline: content.list?.offline) : nil
         let archiveSettings = input.preparesArchives ? HomeArchiveSettings(snapshot.settings) : nil
-        guard content != applied.content || dockChanged || grouping != applied.grouping || archiveModels != applied.archiveModels || archiveSettings != applied.archiveSettings || machines != applied.machines || input.selectedMachineId != applied.selectedMachineId else { return nil }
+        let filterChanged = input.decisionsOnly != applied.decisionsOnly
+        guard filterChanged || content != applied.content || dockChanged || grouping != applied.grouping || archiveModels != applied.archiveModels || archiveSettings != applied.archiveSettings || machines != applied.machines || input.selectedMachineId != applied.selectedMachineId else { return nil }
         let before = applied.content?.list
         let after = content.list ?? .empty
         let rows = before?.rows ?? []
@@ -341,7 +363,7 @@ public enum HomeDerivation {
             : RowChangeset(oldIds: before?.ids ?? [], newIds: after.ids) { rows[$0] != after.rows[$1] || places[$0] != after.places[$1] }
         let update = HomeUpdate(
             content: content,
-            contentChanged: content != applied.content,
+            contentChanged: content != applied.content || (filterChanged && state == .noSessions),
             changeset: changeset,
             kindChanged: applied.content?.kind != content.kind,
             dock: dockChanged ? dock : nil,
@@ -349,11 +371,13 @@ public enum HomeDerivation {
             archiveModels: archiveModels,
             archiveSettings: archiveSettings,
             machines: machines,
-            selectedMachineId: input.selectedMachineId
+            selectedMachineId: input.selectedMachineId,
+            decisionsOnly: input.decisionsOnly
         )
         var next = Applied(content: content, dock: dock ?? applied.dock, grouping: grouping)
         next.archiveModels = archiveModels; next.archiveSettings = archiveSettings
         next.machines = machines; next.selectedMachineId = input.selectedMachineId
+        next.decisionsOnly = input.decisionsOnly
         return (update, next)
     }
 }

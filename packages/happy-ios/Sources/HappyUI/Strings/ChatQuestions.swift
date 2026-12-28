@@ -1,4 +1,5 @@
 import Foundation
+import HappyCore
 
 // The question banner and answer sheet's copy (AgentQuestionBanner.tsx,
 // AgentQuestionModal.tsx), read from the screens' catalog under happy-app's
@@ -6,6 +7,13 @@ import Foundation
 
 extension Strings {
     public enum AgentQuestion {
+        public static func receiptError(_ error: Error) -> String {
+            if let failure = error as? SessionActions.DecisionFailure {
+                if failure == .closed { return localized("native.decision.closed", "Question closed") }
+                return localized("native.decision.refused", "Request refused. Check the original question or permission.")
+            }
+            return localized("native.decision.unknown", "No confirmation. Check the session before trying again.")
+        }
         public static var title: String { localized("agentQuestion.title", "Question") }
         public static var submit: String { localized("agentQuestion.submit", "Send answer") }
         public static var chooseMultiple: String { localized("agentQuestion.chooseMultiple", "Choose as many as apply") }

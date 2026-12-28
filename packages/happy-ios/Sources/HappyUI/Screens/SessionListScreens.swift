@@ -426,6 +426,13 @@ final class SessionListViewController: UIViewController {
 
 /// A reachable computer with nothing on it yet.
 final class NoSessionsViewController: UIViewController {
+    func showEmptyDecisions(_ clear: @escaping () -> Void) {
+        content.titleLabel.string = Strings.ComputerFilter.emptyDecisions
+        content.descriptionLabel.string = Strings.ComputerFilter.decisionsHint
+        content.startNewSession.title = Strings.ComputerFilter.clearDecisions
+        onStartNewSession = clear
+    }
+
     var onStartNewSession: (() -> Void)?
     private let context: AppContext
     private let session: AccountSession

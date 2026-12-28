@@ -65,6 +65,16 @@ final class HostedComputerFilterTests: XCTestCase {
         try await until { home.children.contains { $0 is NoSessionsViewController } }
         let selected = home.filterMenuElements().first as? UIMenu
         XCTAssertEqual(selected?.children.compactMap { $0 as? UIAction }.first { $0.state == .on }?.title, "Mac mini")
+        let decisions = try XCTUnwrap(home.filterMenuElements().compactMap { $0 as? UIMenu }
+            .flatMap(\.children).compactMap { $0 as? UIAction }.first { $0.identifier.rawValue == "decisions-only" })
+        XCTAssertEqual(decisions.state, .off)
+        UIButton(primaryAction: decisions).sendActions(for: .primaryActionTriggered)
+        try await until { header.title.contains(Strings.ComputerFilter.decisions) }
+        let empty = try XCTUnwrap(home.children.compactMap { $0 as? NoSessionsViewController }.last?.view as? NoSessionsView)
+        XCTAssertEqual(empty.titleLabel.string, Strings.ComputerFilter.emptyDecisions)
+        XCTAssertEqual(empty.startNewSession.title, Strings.ComputerFilter.clearDecisions)
+        empty.startNewSession.onTap?()
+        try await until { header.title == "Mac mini" }
         navigation.view.layoutIfNeeded()
         XCTAssertEqual(header.bounds.width, header.sizeThatFits(.zero).width, "Changing the computer must resize while online")
         for kind in ["session", "bot", "task"] {

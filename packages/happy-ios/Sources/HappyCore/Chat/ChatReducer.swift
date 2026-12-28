@@ -174,9 +174,14 @@ public struct ChatReducer: Sendable {
                         let existing = side ? sidechainTools[call] : tools[call]
                         let target = existing ?? rowId
                         if let existing, case .toolCall(var row) = rows[existing] {
-                            row.tool.input = merge(row.tool.input, input)
-                            row.tool.description = description
-                            row.tool.title = title ?? row.tool.title
+                            // History describes the provider call and can predate
+                            // a new request for the same call. Never draw its old
+                            // arguments beside a different active approval.
+                            if !row.tool.hasSeparatePendingRequest {
+                                row.tool.input = merge(row.tool.input, input)
+                                row.tool.description = description
+                                row.tool.title = title ?? row.tool.title
+                            }
                             row.tool.startedAt = record.createdAt
                             row.turn = row.turn ?? record.turn
                             if row.tool.permission?.status == .approved && row.tool.state == .completed {
@@ -193,8 +198,15 @@ public struct ChatReducer: Sendable {
                             if let permission = permissions[call] {
                                 tool.permission = permission.permission
                                 tool.createdAt = permission.createdAt
-                                tool.input = merge(permission.input, input)
-                                if permission.permission?.status != .approved {
+                                if permission.hasSeparatePendingRequest {
+                                    tool.name = permission.name
+                                    tool.input = permission.input
+                                    tool.title = nil
+                                    tool.description = nil
+                                } else {
+                                    tool.input = merge(permission.input, input)
+                                }
+                                if permission.permission?.status == .denied || permission.permission?.status == .canceled {
                                     tool.state = .error
                                     tool.completedAt = permission.completedAt ?? record.createdAt
                                     tool.result = permission.result
@@ -347,11 +359,15 @@ public struct ChatReducer: Sendable {
             })
         let completed = state?["completedRequests"]?.objectValue ?? [:]
         let pending = state?["requests"]?.objectValue ?? [:]
+        var pendingCalls = Set<String>()
         for (id, request) in pending.sorted(by: { $0.key < $1.key }) where completed[id] == nil {
+            guard request["tool"]?.stringValue?.isEmpty == false else { continue }
+            pendingCalls.insert(request["toolUseId"]?.stringValue ?? id)
             permission(id: id, value: request, status: .pending, incomingCalls: incomingCalls)
         }
         for (id, request) in completed.sorted(by: { $0.key < $1.key }) {
             let call = request["toolUseId"]?.stringValue ?? id
+            guard !pendingCalls.contains(call) else { continue }
             // Native rewind can deliberately omit old relay history. Completed
             // approval state must not create a new row for a discarded call.
             if !allowStandaloneCompleted && tools[call] == nil && !incomingCalls.contains(call) { continue }
@@ -380,7 +396,19 @@ public struct ChatReducer: Sendable {
             decision: value["decision"]?.stringValue.flatMap(ToolPermission.Decision.init(rawValue:)))
         let target = tools[call] ?? "permission:\(id)"
         if case .toolCall(var row) = rows[target] {
-            if status == .pending {
+            if (status == .pending && id != call && row.tool.permission == nil)
+                || (row.tool.permission != nil && row.tool.permission?.id != id) {
+                // A retried command can ask again with different arguments.
+                // Preserve the row identity but never reuse the old grant.
+                row.tool.name = name
+                row.tool.title = nil
+                row.tool.description = nil
+                row.tool.input = value["arguments"] ?? .object([:])
+                row.tool.state = .running
+                row.tool.startedAt = nil
+                row.tool.completedAt = nil
+                row.tool.result = nil
+            } else if status == .pending {
                 guard row.tool.permission == nil else {
                     return
                 }

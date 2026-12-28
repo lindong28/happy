@@ -1,4 +1,5 @@
 import Foundation
+import HappyStore
 import HappyWire
 
 // PermissionFooter.tsx without the views: which buttons a permission
@@ -32,6 +33,41 @@ public struct PermissionButton: Equatable, Sendable {
     public var inactive: Bool
     /// "Yes" keeps to one line; the longer labels wrap to two.
     public var maxLines: Int
+}
+
+/// The legacy permission RPC can return void even for a stale request.
+/// Couple the follow-up change of mode to the original, approved request.
+public struct PermissionModeConfirmation: Sendable {
+    private let session: String
+    private let id: String
+    private let request: JSONValue
+    private let reply: PermissionReply
+
+    public init?(sessionId: String, id: String, reply: PermissionReply, record: SessionRecord?) {
+        guard reply.allow, let mode = reply.permissionMode, mode == (reply.mode ?? "default"),
+              let record, record.id == sessionId, record.active,
+              let request = record.agentState?["requests"]?[id],
+              record.agentState?["completedRequests"]?[id] == nil,
+              request["tool"]?.stringValue?.isEmpty == false,
+              ChatNormalizer.safeTime(request["createdAt"]) != nil else { return nil }
+        self.session = sessionId
+        self.id = id
+        self.request = request
+        self.reply = reply
+    }
+
+    public func confirmed(in record: SessionRecord?) -> Bool {
+        guard let record, record.id == session, record.active,
+              record.agentState?["requests"]?[id] == nil,
+              let done = record.agentState?["completedRequests"]?[id],
+              done["status"] == .string("approved"),
+              (done["mode"] ?? .null) == (reply.mode.map(JSONValue.string) ?? .null),
+              done["tool"] == request["tool"], done["arguments"] == request["arguments"],
+              done["toolUseId"] == request["toolUseId"], done["createdAt"] == request["createdAt"],
+              let end = ChatNormalizer.safeTime(done["completedAt"]),
+              let start = ChatNormalizer.safeTime(request["createdAt"]), end >= start else { return false }
+        return true
+    }
 }
 
 /// What a button sends: `sessionAllow` or `sessionDeny`, then the

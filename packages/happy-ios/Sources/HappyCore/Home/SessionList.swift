@@ -14,7 +14,7 @@ public enum SessionState: Equatable, Sendable {
     public init(_ session: SessionRecord) {
         if !session.active {
             self = .disconnected
-        } else if session.hasPendingPermissionRequests {
+        } else if session.hasCurrentPermissionRequest {
             self = .permissionRequired
         } else if session.hasPendingCommunications {
             self = .inputRequired
@@ -425,6 +425,17 @@ extension SessionRecord {
         if let id = projectId?.trimmingCharacters(in: .whitespaces), !id.isEmpty { return id }
         if let id = metadata?["project"]?["id"]?.stringValue?.trimmingCharacters(in: .whitespaces), !id.isEmpty { return id }
         return nil
+    }
+
+    /// The chat ignores completed approvals and calls removed by a rewind.
+    /// Keep the store's raw busy flag separate from what a person can answer.
+    var hasCurrentPermissionRequest: Bool {
+        guard hasPendingPermissionRequests else { return false }
+        let state = CodexRewindProjection(metadata)?.agentState(agentState) ?? agentState
+        let completed = state?["completedRequests"]?.objectValue ?? [:]
+        return state?["requests"]?.objectValue?.contains { id, value in
+            !id.isEmpty && completed[id] == nil && value["tool"]?.stringValue?.isEmpty == false
+        } ?? false
     }
 
     /// agentCommunications.ts `selectPendingCommunications` is not empty:

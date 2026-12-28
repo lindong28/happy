@@ -14,6 +14,8 @@ import { AgentState } from "@/api/types";
 /**
  * Permission response from the mobile app.
  */
+type MissingPermissionReceipt = void | { ok: false; closed: true; error: string };
+
 export interface PermissionResponse {
     id: string;
     approved: boolean;
@@ -53,6 +55,9 @@ export abstract class BasePermissionHandler {
      */
     protected abstract getLogPrefix(): string;
 
+    /** Keep legacy handlers' void receipt when a request has already closed. */
+    protected handleMissingPermissionRequest(): MissingPermissionReceipt {}
+
     constructor(session: ApiSessionClient) {
         this.session = session;
         this.setupRpcHandler();
@@ -73,13 +78,13 @@ export abstract class BasePermissionHandler {
      * Setup RPC handler for permission responses.
      */
     protected setupRpcHandler(): void {
-        this.session.rpcHandlerManager.registerHandler<PermissionResponse, void>(
+        this.session.rpcHandlerManager.registerHandler<PermissionResponse, MissingPermissionReceipt>(
             'permission',
             async (response) => {
                 const pending = this.pendingRequests.get(response.id);
                 if (!pending) {
                     logger.debug(`${this.getLogPrefix()} Permission request not found or already resolved`);
-                    return;
+                    return this.handleMissingPermissionRequest();
                 }
 
                 // Remove from pending
@@ -129,9 +134,16 @@ export abstract class BasePermissionHandler {
      * entries precedence, so a re-raised request would otherwise never
      * render and the provider would hang awaiting an answer.
      */
-    protected addPendingRequestToState(toolCallId: string, toolName: string, input: unknown): void {
+    protected addPendingRequestToState(toolCallId: string, toolName: string, input: unknown, toolUseId?: string): void {
         this.session.updateAgentState((currentState) => {
             const { [toolCallId]: _completed, ...remainingCompleted } = currentState.completedRequests || {};
+            if (toolUseId !== undefined) {
+                // Keep one current projection for the tool, also for clients
+                // which reduce completed approvals after pending ones.
+                for (const [id, previous] of Object.entries(remainingCompleted)) {
+                    if ((previous.toolUseId ?? id) === toolUseId) delete remainingCompleted[id];
+                }
+            }
             return {
                 ...currentState,
                 requests: {
@@ -139,6 +151,7 @@ export abstract class BasePermissionHandler {
                     [toolCallId]: {
                         tool: toolName,
                         arguments: input,
+                        ...(toolUseId === undefined ? {} : { toolUseId }),
                         createdAt: Date.now()
                     }
                 },

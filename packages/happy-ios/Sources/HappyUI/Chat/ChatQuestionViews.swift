@@ -183,7 +183,7 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
     let pending: PendingAgentCommunication
     private let questions: [AgentQuestion]
     private let submit: (JSONValue) async throws -> Void
-    private let cancel: () async -> Void
+    private let cancel: () async throws -> Void
 
     private var drafts: [String: AgentQuestionDraft] = [:]
     private var submitting = false
@@ -258,7 +258,7 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
         }
     }
 
-    init(pending: PendingAgentCommunication, submit: @escaping (JSONValue) async throws -> Void, cancel: @escaping () async -> Void) {
+    init(pending: PendingAgentCommunication, submit: @escaping (JSONValue) async throws -> Void, cancel: @escaping () async throws -> Void) {
         self.pending = pending
         questions = pending.questions
         self.submit = submit
@@ -396,6 +396,8 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
         }
         errorLabel.update(MeasuredText(ChatTextStyles.sheetError.string(errorText ?? "", color: Palette.statusError)))
         errorLabel.view.isHidden = errorText == nil
+        errorLabel.view.isAccessibilityElement = errorText != nil
+        errorLabel.view.accessibilityLabel = errorText
         let ready = AgentCommunications.canSubmit(questions, drafts: drafts)
         submitButton.isEnabled = ready && !submitting
         // Busy, the shimmer says so at full contrast.
@@ -500,31 +502,38 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
 
     @objc private func submitTapped() {
         guard AgentCommunications.canSubmit(questions, drafts: drafts), !submitting else { return }
+        let answers = AgentCommunications.json(AgentCommunications.buildAnswers(questions, drafts: drafts))
+        let submit = self.submit
+        send { try await submit(answers) }
+    }
+
+    @objc private func cancelTapped() {
+        guard !submitting else { return }
+        if errorText != nil {
+            dismiss(animated: true)
+            return
+        }
+        send(cancel)
+    }
+
+    private func send(_ action: @escaping () async throws -> Void) {
         submitting = true
         errorText = nil
         update()
-        let answers = AgentCommunications.json(AgentCommunications.buildAnswers(questions, drafts: drafts))
-        let submit = self.submit
         Task { [weak self] in
             do {
-                try await submit(answers)
+                try await action()
                 self?.dismiss(animated: true)
             } catch {
                 // The form stays open with the answers, so they can retry.
                 guard let self else { return }
-                let message = (error as? LocalizedError)?.errorDescription
-                self.errorText = message ?? Strings.AgentQuestion.submitFailed
+                self.errorText = Strings.AgentQuestion.receiptError(error)
+                self.cancelButton.setAttributedTitle(ChatTextStyles.sheetAction.string(Strings.AgentQuestion.dismiss, color: Palette.textLink), for: .normal)
                 self.submitting = false
                 self.update()
             }
         }
     }
 
-    @objc private func cancelTapped() {
-        guard !submitting else { return }
-        dismiss(animated: true)
-        let cancel = self.cancel
-        Task { await cancel() }
-    }
 }
 #endif

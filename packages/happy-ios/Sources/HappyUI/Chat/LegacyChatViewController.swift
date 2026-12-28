@@ -1745,11 +1745,12 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         let sheet = AgentQuestionSheetController(
             pending: pending,
             submit: { answers in
-                try await controls.answerQuestion(sessionId: sessionId, id: pending.id, answers: answers, kind: pending.rawKind)
+                let receipt = try await controls.answerQuestion(sessionId: sessionId, id: pending.id, answers: answers, kind: pending.rawKind)
+                guard receipt == .accepted else { throw SessionActionError.noAnswer }
             },
             cancel: {
-                // The agent asks again if the dismissal never lands.
-                try? await controls.cancelQuestion(sessionId: sessionId, id: pending.id, kind: pending.rawKind)
+                let receipt = try await controls.cancelQuestion(sessionId: sessionId, id: pending.id, kind: pending.rawKind)
+                guard receipt == .accepted else { throw SessionActionError.noAnswer }
             }
         )
         questionSheet = sheet
@@ -1760,7 +1761,16 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         guard let pending = questionBanner.pending else { return }
         let controls = services.controls
         let sessionId = self.chatId
-        Task { try? await controls.cancelQuestion(sessionId: sessionId, id: pending.id, kind: pending.rawKind) }
+        Task { [weak self] in
+            do {
+                let receipt = try await controls.cancelQuestion(sessionId: sessionId, id: pending.id, kind: pending.rawKind)
+                guard receipt == .accepted else { throw SessionActionError.noAnswer }
+            } catch { self?.showDecisionError(error) }
+        }
+    }
+
+    private func showDecisionError(_ error: Error) {
+        Alerts.show(Strings.SessionDetail.actionError, Strings.AgentQuestion.receiptError(error), on: self)
     }
 
     private func updateComposer() {
@@ -1938,7 +1948,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             answer(tap)
         case .questionOption(let toolId, let questionId, let option):
             guard let form = questionForms[toolId]?.form, let question = form.questions.first(where: { $0.id == questionId }) else { return }
-            var state = questionDrafts[toolId] ?? ChatQuestionState(form: form)
+            var state = ChatQuestionState.restoring(questionDrafts[toolId], form: form)
             guard state.canInteract, !state.submitting else { return }
             state.selections.toggle(question, option: option)
             questionDrafts[toolId] = state
@@ -2038,16 +2048,30 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         let setPermissionMode = services.setPermissionMode
         let sessionId = self.chatId
         let reply = tap.reply
+        let confirmation = PermissionModeConfirmation(
+            sessionId: sessionId, id: tap.permissionId, reply: reply, record: session.record)
         Task { [weak self] in
             do {
+                if reply.permissionMode != nil && confirmation == nil { throw SessionActionError.noAnswer }
                 if reply.allow {
                     try await controls.allow(sessionId: sessionId, permissionId: tap.permissionId, mode: reply.mode, allowedTools: reply.allowedTools, decision: reply.decision, updatedInput: nil)
                 } else {
                     try await controls.deny(sessionId: sessionId, permissionId: tap.permissionId, mode: reply.mode, allowedTools: reply.allowedTools, decision: reply.decision)
                 }
-                if let mode = reply.permissionMode { await setPermissionMode(mode) }
+                if let mode = reply.permissionMode, let confirmation {
+                    // The account feed can arrive after the RPC acknowledgement.
+                    // Only observe local updates here. Never resend the approval.
+                    let until = ContinuousClock.now + .seconds(3)
+                    while let self, self.chatId == sessionId, self.context.account.session === self.account,
+                          !confirmation.confirmed(in: self.session.record), ContinuousClock.now < until {
+                        try await Task.sleep(for: .milliseconds(75))
+                    }
+                    guard let self, self.chatId == sessionId, self.context.account.session === self.account,
+                          confirmation.confirmed(in: self.session.record) else { throw SessionActionError.noAnswer }
+                    await setPermissionMode(mode)
+                }
             } catch {
-                // The buttons stay as they were, so the reader can try again.
+                self?.showDecisionError(error)
             }
             guard let self else { return }
             self.permissionBusy[tap.permissionId] = nil
@@ -2055,37 +2079,35 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         }
     }
 
-    /// Sends a question form's answers. The summary shows at once; if the
-    /// answer fails, the form comes back as it was.
+    /// Keep the draft until the original form or its CLI receipt confirms it.
     private func submitQuestion(_ toolId: String) {
         guard let entry = questionForms[toolId], let reply = entry.form.reply else { return }
         let (tool, form) = (entry.tool, entry.form)
-        var state = questionDrafts[toolId] ?? ChatQuestionState(form: form)
-        state.form = form
+        var state = ChatQuestionState.restoring(questionDrafts[toolId], form: form)
         guard state.canInteract, !state.submitting, state.selections.allAnswered(form.questions) else { return }
         let answers = state.selections.answers(form.questions)
-        state.sent = answers
         state.submitting = true
         questionDrafts[toolId] = state
         scheduleMeasure()
         let controls = services.controls
         let sessionId = self.chatId
         Task { [weak self] in
-            var failed = false
+            var receipt: SessionActions.DecisionReceipt = .unconfirmed
             do {
                 switch reply {
                 case .permission(let id):
                     let input = InlineQuestionForm.askUserQuestionInput(tool, answers: answers)
                     try await controls.allow(sessionId: sessionId, permissionId: id, mode: nil, allowedTools: nil, decision: .approved, updatedInput: input)
                 case .communication(let id, let kind):
-                    try await controls.answerQuestion(sessionId: sessionId, id: id, answers: InlineQuestionForm.communicationAnswers(form.questions, answers: answers), kind: kind)
+                    receipt = try await controls.answerQuestion(sessionId: sessionId, id: id, answers: InlineQuestionForm.communicationAnswers(form.questions, answers: answers), kind: kind)
+                    guard receipt == .accepted else { throw SessionActionError.noAnswer }
                 }
             } catch {
-                failed = true
+                if self?.questionForms[toolId]?.form.reply == reply { self?.showDecisionError(error) }
             }
-            guard let self, var state = self.questionDrafts[toolId] else { return }
+            guard let self, var state = self.questionDrafts[toolId], state.form.reply == reply else { return }
             state.submitting = false
-            if failed { state.sent = nil }
+            if receipt == .accepted { state.sent = answers }
             self.questionDrafts[toolId] = state
             self.scheduleMeasure()
         }

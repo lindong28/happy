@@ -8,6 +8,30 @@ type CompletedForm = Form & { completedAt: number; status: 'answered' | 'cancell
 type PendingForm = { form: Form; submit: (answers: QuestionAnswers | null) => Promise<void>; submitting: boolean };
 /** A known rejection before delivery is safe for the user to retry. */
 export class QuestionDeliveryError extends Error {}
+export class QuestionWithdrawnError extends QuestionDeliveryError {}
+
+export type QueuedQuestionReply = {
+    threadId: string;
+    formId: string;
+    attempted?: boolean;
+    resolve: () => void;
+    reject: (error: Error) => void;
+};
+
+export function withdrawQuestionReply(reply: QueuedQuestionReply): void {
+    // A cancellation cannot undo a request already written to Codex.
+    reply.reject(reply.attempted ? new Error('Question delivery not confirmed')
+        : new QuestionWithdrawnError('Question cancelled before submission'));
+}
+
+/** Run at the transport's last synchronous checkpoint, after the input lock. */
+export function checkQuestionTurn<T extends { threadId: string }>(
+    queued: ReadonlyMap<string, T>, id: string | undefined, selected: T | undefined, threadId: string | null
+): void {
+    if (id && (!selected || queued.get(id) !== selected || selected.threadId !== threadId)) {
+        throw new QuestionWithdrawnError('Question cancelled or thread changed before submission');
+    }
+}
 export type QuestionFormState = {
     communications: Record<string, Form>;
     completedCommunications: Record<string, CompletedForm>;
@@ -52,6 +76,16 @@ export class QuestionForms extends EventEmitter {
         };
     }
 
+    /** Bind a steer to this exact pending form before waiting for the native input gate. */
+    beforeSteer(id: string): () => void {
+        const selected = this.pending.get(id);
+        return () => {
+            if (!selected || this.pending.get(id) !== selected) {
+                throw new QuestionWithdrawnError('Question cancelled before submission');
+            }
+        };
+    }
+
     open(id: string, questions: Question[], submit: PendingForm['submit']): void {
         if (this.pending.has(id) || this.completed[id]) return;
         this.pending.set(id, { form: { kind: 'form', createdAt: Date.now(), form: { questions } }, submit, submitting: false });
@@ -61,6 +95,26 @@ export class QuestionForms extends EventEmitter {
     ask(id: string, questions: Question[]): Promise<QuestionAnswers | null> {
         if (this.pending.has(id) || this.completed[id]) throw new Error('Question id already exists');
         return new Promise(resolve => this.open(id, questions, async answers => { resolve(answers); }));
+    }
+
+    /** Only a known pre-dispatch failure permits a rejection receipt. */
+    async replyRPC(value: unknown) {
+        const id = (value as { id?: unknown } | null)?.id;
+        if (typeof id !== 'string') return { ok: false, error: 'Invalid question id' };
+        const pending = this.pending.get(id);
+        if (!pending) return { ok: false, closed: true, error: 'Question no longer pending' };
+        try {
+            return await this.reply(value);
+        } catch (error) {
+            if (error instanceof QuestionDeliveryError && this.pending.get(id) !== pending) {
+                return { ok: false, closed: true, error: 'Question no longer pending' };
+            }
+            if (error instanceof QuestionDeliveryError || !pending.submitting) {
+                return { ok: false, error: 'Question reply refused' };
+            }
+            // Includes cancellation while delivery may already be in flight.
+            return { unconfirmed: true, error: 'Question delivery not confirmed' };
+        }
     }
 
     async reply(value: unknown): Promise<{ ok: true }> {
@@ -79,10 +133,13 @@ export class QuestionForms extends EventEmitter {
         pending.submitting = true;
         try {
             await pending.submit(answers ?? null);
+            if (this.pending.get(reply.id) !== pending) {
+                throw new Error('Question closed before submission was confirmed');
+            }
         } catch (error) {
             if (error instanceof QuestionDeliveryError) pending.submitting = false;
             // Unknown delivery remains non-retryable until reconciled; cancellation is still allowed.
-            this.emit('submissionError', reply.id);
+            else this.emit('submissionError', reply.id);
             throw error;
         }
         if (this.pending.get(reply.id) === pending) {

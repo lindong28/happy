@@ -61,7 +61,7 @@ function fixture() {
   };
   write('packages/happy-ios/project.yml', 'settings:\n  base:\n    MARKETING_VERSION: "2.0.0"\n    CURRENT_PROJECT_VERSION: "1"\n');
   write('packages/happy-ios/AppClip/project.yml', 'settings:\n  base:\n    MARKETING_VERSION: "2.0.0"\n');
-  for (const variant of ['Development', 'Preview', 'Production']) {
+  for (const variant of ['Development', 'Preview', 'Production', 'Personal']) {
     write(`packages/happy-ios/App/Info-${variant}.plist`,
       '<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>2.0.0</string>\n\t<key>CFBundleVersion</key>\n\t<string>157</string>\n</dict>\n');
   }
@@ -76,11 +76,18 @@ test('set writes the iOS version everywhere MARKETING_VERSION is repeated, and n
   const read = file => fs.readFileSync(path.join(root, 'packages/happy-ios', file), 'utf8');
   assert.equal(read('project.yml'), 'settings:\n  base:\n    MARKETING_VERSION: "2026.11.1"\n    CURRENT_PROJECT_VERSION: "1"\n');
   assert.equal(read('AppClip/project.yml'), 'settings:\n  base:\n    MARKETING_VERSION: "2026.11.1"\n');
-  for (const variant of ['Development', 'Preview', 'Production']) {
+  for (const variant of ['Development', 'Preview', 'Production', 'Personal']) {
     assert.match(read(`App/Info-${variant}.plist`), /<string>2026\.11\.1<\/string>\n\t<key>CFBundleVersion<\/key>\n\t<string>157<\/string>/);
   }
   assert.equal(currentVersion('ios', root), '2026.11.1');
   assert.equal(currentVersion('android', root), '1.8.0');
+});
+
+test('a stale Personal app version cannot pass the same iOS release check', () => {
+  const root = fixture();
+  const personal = path.join(root, 'packages/happy-ios/App/Info-Personal.plist');
+  fs.writeFileSync(personal, fs.readFileSync(personal, 'utf8').replace('2.0.0', '1.0.0'));
+  assert.throws(() => currentVersion('ios', root), /Info-Personal\.plist/);
 });
 
 test('set writes the Android default versionName', () => {
@@ -103,7 +110,7 @@ test('the checked-in versions are CalVer and every iOS copy agrees', () => {
   for (const platform of ['ios', 'android']) checkVersion(currentVersion(platform, root));
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'native-version-'));
   // Writing the current version over itself changes nothing only if every copy already says it.
-  const files = ['project.yml', 'AppClip/project.yml', 'App/Info-Development.plist', 'App/Info-Preview.plist', 'App/Info-Production.plist']
+  const files = ['project.yml', 'AppClip/project.yml', 'App/Info-Development.plist', 'App/Info-Preview.plist', 'App/Info-Production.plist', 'App/Info-Personal.plist']
     .map(file => `packages/happy-ios/${file}`);
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });

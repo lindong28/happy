@@ -45,6 +45,7 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
     private var grouping: SessionListGrouping = .flat
     private var machines: [HomeMachineOption] = []
     private var selectedMachineId: String?
+    private var decisionsOnly = false
     private var content: UIViewController?
     /// The session the main panel beside home shows, on an iPad.
     private var shownSessionId: String?
@@ -238,13 +239,15 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
     /// Returns how many rows it touched.
     private func apply(_ update: HomeUpdate) -> Int {
         grouping = update.grouping
-        let machinesChanged = machines != update.machines || selectedMachineId != update.selectedMachineId
+        let machinesChanged = machines != update.machines || selectedMachineId != update.selectedMachineId || decisionsOnly != update.decisionsOnly
         machines = update.machines
         selectedMachineId = update.selectedMachineId
+        decisionsOnly = update.decisionsOnly
         let touched = update.contentChanged ? show(update) : 0
         if machinesChanged {
             let selected = machines.first { $0.machineIds.contains(selectedMachineId ?? "") }
-            computerButton.title = selected?.name ?? (selectedMachineId == nil ? Strings.ComputerFilter.all : Strings.ComputerFilter.unavailable)
+            let machineTitle = selected?.name ?? (selectedMachineId == nil ? Strings.ComputerFilter.all : Strings.ComputerFilter.unavailable)
+            computerButton.title = decisionsOnly ? "\(Strings.ComputerFilter.decisions) · \(machineTitle)" : machineTitle
             computerButton.frame.size = computerButton.sizeThatFits(.zero)
             navigationController?.navigationBar.setNeedsLayout()
             updateComputerStatus()
@@ -319,7 +322,11 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
 
     private func makeNoSessions() -> UIViewController {
         let controller = NoSessionsViewController(context: context, session: session)
-        controller.onStartNewSession = { [weak self] in self?.compose() }
+        if decisionsOnly {
+            controller.showEmptyDecisions { [weak self] in self?.pipeline?.update { $0.decisionsOnly = false } }
+        } else {
+            controller.onStartNewSession = { [weak self] in self?.compose() }
+        }
         return controller
     }
 
@@ -452,7 +459,11 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
             guard let self else { return }
             push(.settingsAppearance, context: context)
         }
-        return [computers, grouping, UIMenu(options: .displayInline, children: [appearance])]
+        let decisions = UIAction(title: Strings.ComputerFilter.decisions, image: UIImage(systemName: "checklist"),
+                                 identifier: UIAction.Identifier("decisions-only"), state: decisionsOnly ? .on : .off) { [weak self] _ in
+            self?.pipeline?.update { $0.decisionsOnly.toggle() }
+        }
+        return [computers, grouping, UIMenu(options: .displayInline, children: [decisions, appearance])]
     }
 
     func selectMachine(_ id: String?) {
