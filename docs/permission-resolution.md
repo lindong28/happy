@@ -1,6 +1,6 @@
 # Permission Resolution (State-Based)
 
-This document explains how permission mode is resolved for session messages, depending on current state in the app and CLI.
+The app-side examples below describe the retired React Native client. For native permission selection, see the iOS [new-session composer](../packages/happy-ios/Sources/HappyCore/Home/NewSessionComposer.swift) and [spawn requests](../packages/happy-ios/Sources/HappyCore/Home/SpawnRequests.swift), and Android [session options](../packages/happy-android/app/src/main/kotlin/com/slopus/happy/model/NewSessionOptions.kt). Check CLI mapping separately in [permissionMode.ts](../packages/happy-cli/src/claude/utils/permissionMode.ts).
 
 ## Scope
 - App-side state resolution (session defaults, persisted values, outbound message metadata)
@@ -16,6 +16,8 @@ This document explains how permission mode is resolved for session messages, dep
   - `read-only -> default`
 
 ## App-Side Resolution
+
+The four subsections below retain the former `happy-app` implementation for reference. Native clients have their own state and persistence code.
 
 ### 1) Session state load/merge
 `packages/happy-app/sources/sync/storage.ts`
@@ -84,6 +86,8 @@ When a user message includes `meta.permissionMode`:
 If sandbox is enabled, launcher appends `--dangerously-skip-permissions` before spawn.
 
 ## Effective Result Matrix
+
+The app behavior and client fallback rationale below refer to the former client. Check the native sources above for the metadata sent by each current app.
 
 ### Sandbox enabled
 - App fallback mode is `bypassPermissions` when session mode is default/missing

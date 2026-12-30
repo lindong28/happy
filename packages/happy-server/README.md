@@ -30,13 +30,13 @@ That said, Happy Server is open source and self-hostable if you prefer running y
 
 ## Self-Hosting with Docker
 
-The standalone Docker image runs everything in a single container with no external dependencies (no Postgres, no Redis, no S3).
+Build and run the standalone image from the monorepo root. Its [Dockerfile](../../Dockerfile) uses embedded PGlite and local files, and can run without Redis. For an external Postgres database, use the [server deployment guide](../../docs/deployment.md#choose-a-runtime).
 
 ```bash
 docker build -t happy-server -f Dockerfile .
 ```
 
-Run from the monorepo root:
+Use a persistent volume and retain the same private master secret across restarts.
 
 ```bash
 docker run -p 3005:3005 \
@@ -64,13 +64,13 @@ Data persists in the `happy-data` Docker volume across container restarts.
 
 ### Optional: External Services
 
-To use external Postgres or Redis instead of the embedded defaults, set:
+The default container command runs [standalone migrations](sources/standalone.ts) against PGlite, then starts the service. Setting `DATABASE_URL` alone leaves PGlite selected. Changing `DB_PROVIDER` also leaves the migration step pointed at PGlite, so it does not prepare an external database.
 
 | Variable | Description |
 |----------|-------------|
-| `DATABASE_URL` | PostgreSQL connection URL (bypasses PGlite) |
-| `REDIS_URL` | Redis connection URL |
-| `S3_HOST` | S3/MinIO host (bypasses local file storage) |
+| `DATABASE_URL` | PostgreSQL connection for the [Postgres server entry](../../docs/deployment.md#choose-a-runtime). Migrate the external database separately. |
+| `REDIS_URL` | Enables the Socket.IO Redis streams adapter for multiple processes |
+| `S3_HOST` | Selects S3-compatible storage. See [storage settings](../../docs/deployment.md#environment-variables) and the bucket requirements below. |
 
 ### S3 bucket configuration (when self-hosting with S3)
 

@@ -53,6 +53,8 @@ Every issue should start with a **one-paragraph summary** of the problem. Don't 
 
 ### Getting Started
 
+For an existing checkout of this fork, run `pnpm install` from its root with the version specified by [package.json](../package.json). The following clone command is for the upstream project.
+
 ```bash
 git clone https://github.com/slopus/happy.git
 cd happy
@@ -73,7 +75,12 @@ and Tauri shell have been removed.
 ```bash
 pnpm --filter happy build
 pnpm --filter happy test
-pnpm --filter happy cli:install   # Build + link this workspace as the global `happy` + restart daemon
+```
+
+To check the build without changing your global CLI, run `node packages/happy-cli/bin/happy.mjs --help`. For a managed Happy Personal installation, use the [fork handoff instructions](../packages/happy-cli/README.md#happy-personal-后台版本交接). The optional command below changes the global executable and restarts the daemon.
+
+```bash
+pnpm --filter happy cli:install
 ```
 
 `cli:install` replaces the `happy` binary installed from npm with a symlink to this workspace.

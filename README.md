@@ -38,11 +38,17 @@ https://github.com/user-attachments/assets/deeeeaf5-e550-49bc-829f-1186898f441a
 <a href="https://happy.engineering/">Website</a> · <a href="https://happy.engineering/welcome/">Documentation</a> · <a href="https://discord.gg/fX9WBAhyfD">Discord</a> · <a href="docs/CONTRIBUTING.md">Development guide</a> · <a href="LICENSE">MIT License</a>
 </p>
 
+## Using this fork
+
+For Happy Personal on the MacBook, start with the [fork CLI guide](packages/happy-cli/README.md#codex-手机接续开发分支验证状态) and [worker handoff](packages/happy-cli/README.md#happy-personal-后台版本交接). Keep the managed installation paired with its iOS client. The npm commands below describe the upstream CLI.
+
+For a development checkout, use [the pnpm workspace](docs/CONTRIBUTING.md#getting-started). For a relay, choose the [personal macOS service](packages/happy-server-self-host/README.md#personal-macos-relay), [standalone container](packages/happy-server/README.md#self-hosting-with-docker) or [Postgres deployment](docs/deployment.md). The [documentation index](docs/README.md) links the native clients, protocol and historical design notes.
+
 ## How Happy fits together
 
 | Repository                                                                            | What it is                                                                 |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **[slopus/happy](https://github.com/slopus/happy)** ← this repository | **The mobile app (iOS, Android, web), the original CLI, and the relay server** |
+| **[slopus/happy](https://github.com/slopus/happy)** | **Upstream project for the native mobile clients, original CLI and relay server** |
 | [slopus/happy-desktop](https://github.com/slopus/happy-desktop) | The desktop app for macOS, Windows, and Linux |
 | [slopus/happy-agent](https://github.com/slopus/happy-agent)                           | Happy Agent, the open-source agent runtime the desktop app runs on         |
 | [slopus/slopus.github.io](https://github.com/slopus/slopus.github.io)                 | The website and docs at happy.engineering                                  |
@@ -69,6 +75,6 @@ happy codex
 - [happy-i18n](packages/happy-i18n): shared JSON translations
 - [happy-cli](packages/happy-cli): the original Happy CLI (`happy` on npm)
 - [happy-server](packages/happy-server): the relay server for encrypted sync
-- [happy-push-server](packages/happy-push-server): Cloudflare Worker that delivers push notifications via APNs/FCM (replaces the Expo push service)
+- [happy-push-server](packages/happy-push-server): Cloudflare Worker for APNs/FCM. The [relay sender](packages/happy-server/sources/app/push/pushSend.ts) still calls Expo. See the [integration plan](packages/happy-push-server/README.md#integration-plan-follow-ups-not-in-this-package) for the remaining changes.
 
 Migrated from the `happy-coder` package. Thanks to [@franciscop](https://github.com/franciscop) for donating the `happy` package name!

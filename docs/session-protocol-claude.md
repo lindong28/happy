@@ -354,7 +354,9 @@ sequenceDiagram
     Mapper-->>Mapper: emit children with mapped subagent cuid2
 ```
 
-Relevant files:
+The CLI implementation and regression cases are in [sessionProtocolMapper.ts](../packages/happy-cli/src/claude/utils/sessionProtocolMapper.ts) and [its tests](../packages/happy-cli/src/claude/utils/sessionProtocolMapper.test.ts). For the native iOS consumer, see [ChatReducer.swift](../packages/happy-ios/Sources/HappyCore/Chat/ChatReducer.swift).
+
+Historical React Native references, retained for older revisions:
 - `packages/happy-app/sources/sync/typesRaw.ts`
 - `packages/happy-app/sources/sync/reducer/reducerTracer.ts`
 - `packages/happy-app/sources/sync/reducer/reducer.spec.ts` (subagent-sidechain tests)

@@ -6,6 +6,8 @@ Free. Open source. Code anywhere.
 
 ## Installation
 
+For Happy Personal, use the paired fork build and the [managed worker handoff](#happy-personal-后台版本交接). The global npm install below selects the upstream package. To work on this checkout, see [Building from source](#building-from-source).
+
 ```bash
 npm install -g happy
 ```
@@ -201,12 +203,15 @@ happy sandbox disable
 
 ### Building from source
 
+From the fork's repository root, use the pnpm version pinned in [package.json](../../package.json). The build replaces the CLI package's local `dist/`.
+
 ```bash
-git clone https://github.com/slopus/happy
-cd happy-cli
-yarn install
-yarn workspace happy cli --help
+pnpm install
+pnpm --filter happy build
+node packages/happy-cli/bin/happy.mjs --help
 ```
+
+Run `pnpm --filter happy test` for the CLI unit suite. These workspace commands keep the global CLI installation separate. The [contribution guide](../../docs/CONTRIBUTING.md#happy-cli) describes the optional global link and its effect on the daemon.
 
 ## Requirements
 

@@ -9,25 +9,27 @@ app and expo-tailcat have been removed. Older plans and porting notes that
 mention their paths describe historical implementations available in Git.
 
 ## Index
-- protocol.md: Wire protocol (WebSocket), payload formats, sequencing, and concurrency rules.
-- realtime-sync-and-rpc.md: High-level overview of realtime socket management and RPC control flow.
-- api.md: HTTP endpoints and authentication flows.
-- encryption.md: Encryption boundaries and on-wire encoding.
-- backend-architecture.md: Internal backend structure, data flow, and key subsystems.
-- deployment.md: How to deploy the backend and required infrastructure.
-- cli-architecture.md: CLI and daemon architecture and how they interact with the server.
-- multi-process.md: Deeper multi-replica Socket.IO + Redis streams behavior, failure modes, and integration-test history.
-- dev-environments.md: Local `packages/dev-environments/data/` workflow, lab-rat project provisioning, `env:cli` passthrough behavior, and daemon usage.
-- session-protocol.md: Unified encrypted chat event protocol.
-- session-protocol-claude.md: Claude-specific session-protocol flow (local vs remote launchers, dedupe/restarts).
-- plans/provider-envelope-redesign.md: Proposed replacement for the current provider/session envelope design.
-- permission-resolution.md: State-based permission mode resolution across app and CLI (including sandbox behavior).
-- happy-wire.md: Shared wire schemas/types package and migration notes.
-- voice-architecture.md: ElevenLabs voice assistant integration, session routing, context batching, and VAD detection.
-- research/: general research notes and exploratory writeups.
-- competition/: competitor research, protocol analysis, and comparison notes.
-- competition/AGENTS.md: structure and rules for storing competitor research results without committing raw checkouts.
+
+### Build or operate this checkout
+
+- [Development setup](CONTRIBUTING.md#development-setup) and [development environments](dev-environments.md) cover workspace builds, test projects and daemon settings.
+- The [CLI guide](../packages/happy-cli/README.md) covers the fork's personal sessions. See [CLI architecture](cli-architecture.md) for the daemon and server boundary.
+- Choose a [server deployment](deployment.md#choose-a-runtime), including the [personal macOS relay](../packages/happy-server-self-host/README.md#personal-macos-relay). Read [backend architecture](backend-architecture.md) and [multi-process operation](multi-process.md) before adding replicas.
+
+### Trace a connection or session
+
+- [Wire protocol](protocol.md), [shared wire schemas](happy-wire.md), [realtime sync and RPC](realtime-sync-and-rpc.md) and [HTTP API](api.md).
+- [Encryption boundaries](encryption.md), [user identity](user-identity.md) and [permission resolution](permission-resolution.md). The app-side examples in the permission guide use the historical React Native client.
+- [Session events](session-protocol.md) and [Claude launchers, deduplication and restarts](session-protocol-claude.md).
+- [Native relay voice entry points and historical client design](voice-architecture.md), [voice access and rate limits](paid-voice.md) and [agent connection calls](agent-voice-call.md).
+
+### Find design and research material
+
+- [Chat list scrolling](chat-list-scrolling.md) and [layout core](layout-core.md).
+- [Product analytics](product-analytics.md), [event catalog](analytics-catalog.json), [user research](current-community.md) and [third-party services](3dparty.md).
+- [Roadmap](roadmap.md), [plans](plans/) including the [provider envelope proposal](plans/provider-envelope-redesign.md), [research](research/), [experiments](experimental/) and [design records](superpowers/).
+- [Competitor studies](competition/) and [their storage conventions](competition/AGENTS.md).
 
 ## Conventions
-- Paths and field names reflect the current implementation in `packages/happy-server`.
+- Check the linked package for current paths and field names. Historical plans and removed client examples retain their original paths.
 - Examples are illustrative; the canonical source is the code.

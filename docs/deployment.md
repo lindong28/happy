@@ -1,37 +1,32 @@
 # Deployment
 
-This document describes how to deploy the Happy backend (`packages/happy-server`) and the infrastructure it expects.
+<a id="required-services"></a>
+
+## Choose a runtime
+
+| Use case | Entry and database |
+|---|---|
+| Personal macOS relay | Follow the [LaunchAgent guide](../packages/happy-server-self-host/README.md#personal-macos-relay). Installation writes the service definition. Migrate with the same environment before starting it. Verify phone connectivity separately from process registration. |
+| Single standalone container | The root [Dockerfile](../Dockerfile) runs [standalone.ts](../packages/happy-server/sources/standalone.ts) with `migrate` followed by `serve`. Its migration opens PGlite. Serving defaults to PGlite even when `DATABASE_URL` is present. Keep the data volume and follow the [standalone instructions](../packages/happy-server/README.md#self-hosting-with-docker). |
+| External Postgres | [Dockerfile.server](../Dockerfile.server) runs the [server package](../packages/happy-server/package.json) start script, which loads [main.ts](../packages/happy-server/sources/main.ts). [Database selection](../packages/happy-server/sources/storage/db.ts) defaults to Postgres on this path. Set `DATABASE_URL`, keep `DB_PROVIDER` unset or set it to `postgres`, and deploy Prisma migrations against that same database before serving. |
+
+Switching a database setting does not copy existing records. Check the intended database, backups and storage location before any migration. The remaining deployment instructions describe the Postgres service.
 
 ## Runtime overview
-- **App server:** Node.js running `tsx ./sources/main.ts` (Fastify + Socket.IO).
-- **Database:** Postgres via Prisma.
-- **Cache:** Redis (currently used for connectivity and future expansion).
-- **Object storage:** S3-compatible storage for user-uploaded assets (MinIO works).
-- **Metrics:** Optional Prometheus `/metrics` server on a separate port.
 
-## Required services
-1. **Postgres**
-   - Required for all persisted data.
-   - Configure via `DATABASE_URL`.
-
-2. **Redis**
-   - Required by startup (`redis.ping()` is called).
-   - Configure via `REDIS_URL`.
-   - Managed by this repo: `packages/happy-server/deploy/happy-redis.yaml` (StatefulSet + redis-exporter sidecar).
-
-3. **S3-compatible storage**
-   - Used for avatars and other uploaded assets.
-   - Configure via `S3_HOST`, `S3_PORT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`, `S3_USE_SSL`.
-   - **Deployed separately** — not managed by this repo's Kubernetes manifests. In prod, the S3-compatible service (MinIO or similar) behind `S3_PUBLIC_URL` is provisioned and managed by external infrastructure. The app only consumes it via env vars: `S3_PUBLIC_URL` is set in the Deployment, and credentials come from Vault via ExternalSecret (`/handy-files`).
-   - If `S3_HOST` is unset, the server falls back to local filesystem storage (`./data/files/`).
-   - For local k8s dev, a MinIO pod is deployed via `deploy/overlays/local/minio.yaml`.
+- The API uses Fastify and Socket.IO. Metrics can run on a separate port.
+- When `REDIS_URL` is set, startup checks Redis and the [socket server](../packages/happy-server/sources/app/api/socket.ts) uses its streams adapter. See [multi-process deployment](multi-process.md) before adding replicas.
+- Without `S3_HOST`, [file storage](../packages/happy-server/sources/storage/files.ts) uses `files/` under `DATA_DIR` (default `./data`). Keep it on persistent storage. For S3, provision a bucket and follow the [bucket configuration](../packages/happy-server/README.md#s3-bucket-configuration-when-self-hosting-with-s3). A [local MinIO example](../packages/happy-server/deploy/overlays/local/minio.yaml) is available for Kubernetes development.
 
 ## Environment variables
-**Required**
-- `DATABASE_URL`: Postgres connection string.
-- `HANDY_MASTER_SECRET`: master key for auth tokens and server-side encryption.
-- `REDIS_URL`: Redis connection string.
-- `S3_HOST`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`: object storage config.
+
+**Required for the Postgres service**
+- `DATABASE_URL` for the target database.
+- `HANDY_MASTER_SECRET` for auth tokens and server-side encryption.
+
+**When enabled**
+- `REDIS_URL` for the shared Redis instance.
+- `S3_HOST`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` and `S3_PUBLIC_URL` for object storage.
 
 **Common**
 - `PORT`: API server port (default `3005`).
@@ -56,9 +51,7 @@ Key notes:
 - The image includes FFmpeg and Python for media processing.
 
 ## Kubernetes manifests
-Example manifests live in `packages/happy-server/deploy`:
-- `handy.yaml`: Deployment + Service + ExternalSecrets for the server.
-- `happy-redis.yaml`: Redis StatefulSet + Service + ConfigMap.
+The [server manifest](../packages/happy-server/deploy/handy.yaml) defines the Deployment, Service and ExternalSecrets. Provision the Redis and object storage endpoints referenced there separately.
 
 The deployment config expects:
 - Prometheus scraping annotations on port `9090`.
@@ -66,6 +59,8 @@ The deployment config expects:
 - A service mapping port `3000` to container port `3005`.
 
 ## Production deployment order
+
+This section describes the upstream TeamCity workflow. For the personal relay, follow the [macOS service guide](../packages/happy-server-self-host/README.md#personal-macos-relay).
 
 The `Lab_HappyServer` TeamCity build runs Build, Push, and its private Deploy
 recipe in order. The recipe runs `prisma migrate deploy` in a one-off

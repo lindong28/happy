@@ -74,6 +74,6 @@ Server changes require a new Happy account/profile for this deployment; preserve
 
 ## Further documentation
 
-- Self-host guide: `docs/plans/happy-serve-self-host.md`
-- Backend architecture: `docs/backend-architecture.md`
-- Deployment: `docs/deployment.md`
+- [Bundled self-host design](../../docs/plans/happy-serve-self-host.md)
+- [Backend architecture](../../docs/backend-architecture.md)
+- [Deployment and database choices](../../docs/deployment.md#choose-a-runtime)

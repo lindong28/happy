@@ -1,6 +1,6 @@
 # Voice Architecture
 
-How the ElevenLabs voice assistant integrates with the Happy app, routes messages to sessions, and manages context delivery.
+The component names and diagrams below describe the former React Native and web clients. To follow native relay voice calls, start with [VoiceSession.swift](../packages/happy-ios/Sources/HappyCore/Voice/VoiceSession.swift) or [VoiceController.kt](../packages/happy-android/app/src/main/kotlin/com/slopus/happy/voice/VoiceController.kt). [Happy Agent connection calls](agent-voice-call.md) use a separate flow.
 
 ## Components
 
